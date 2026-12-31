@@ -161,9 +161,12 @@ skills (`skills/` and byte-identical `plugin/skills/`):
 | `LEARNING_STUDIO_PAPER_PROBE_V1` | `paper-reader` | Gap/mastery-aware research paper co-reading probe. |
 | `LEARNING_STUDIO_PAPER_CODE_V1` | `paper-reader` | Scaffold runnable paper algorithm code in the user's workspace. |
 
-The bundled zero-dependency stdio MCP `2024-11-05` server (`mcp/server.mjs`)
-exposes **33 tools** and **9 static resources** (plus 2 templates covering
-lectures and all 6 skills):
+The bundled zero-dependency stdio MCP `2024-11-05` server (`mcp/server.mjs`,
+registered automatically in Antigravity via `mcp_config.json`) exposes
+**33 tools** and **9 static resources** (plus 2 templates covering lectures and
+all 6 skills), coordinating with the sidecar through `local/.writer.lock` and
+`local/.writer.endpoint` in either boot order (with `inbox/` retained as a
+fallback when MCP tools are unavailable):
 
 - **Learning loop & review (10):** `learning_studio_status`, `get_current_lecture`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
 - **Notes (3):** `list_notes`, `save_note`, `delete_note`.

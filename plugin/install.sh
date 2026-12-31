@@ -387,7 +387,7 @@ fi
 # ---------------------------------------------------------------------------
 
 for required in \
-  plugin.json assets/logo.svg rules/AGENTS.md \
+  plugin.json mcp_config.json assets/logo.svg rules/AGENTS.md \
   "$SIDECAR_REL/sidecar.json" "$SIDECAR_REL/package.json" "$SIDECAR_REL/main.mjs"; do
   [ -f "$SCRIPT_DIR/$required" ] || die "incomplete source tree: missing $required"
 done
@@ -431,7 +431,7 @@ if [ "$IS_PORTABLE_BUNDLE" -eq 1 ]; then
     die "MANIFEST.sha256 contains duplicate file entries; refusing to install"
   fi
   for core in \
-    plugin.json assets/logo.svg rules/AGENTS.md skills/learning-tutor/SKILL.md \
+    plugin.json mcp_config.json assets/logo.svg rules/AGENTS.md skills/learning-tutor/SKILL.md \
     "$SIDECAR_REL/sidecar.json" "$SIDECAR_REL/package.json" "$SIDECAR_REL/main.mjs"; do
     if ! printf '%s\n' "$manifest_paths_sorted" | grep -Fxq "$core"; then
       die "MANIFEST.sha256 is missing required core entry: $core"
@@ -545,7 +545,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   mcp_part=""
   if [ -n "$MCP_SRC" ]; then mcp_part=" mcp/server.mjs,"; fi
   info ""
-  info "[dry run] would copy: plugin.json, README.md, assets/, rules/, skills/{$SKILL_LIST},$mcp_part"
+  info "[dry run] would copy: plugin.json, mcp_config.json, README.md, assets/, rules/, skills/{$SKILL_LIST},$mcp_part"
   info "          $SIDECAR_REL/{sidecar.json,package.json,main.mjs,lib/,public/$extra_parts}"
   info "          (tests, BUILD files, caches and temporary files are left out)"
   info "[dry run] no files were changed."
@@ -570,6 +570,7 @@ copy_dir() {
 }
 
 copy_file plugin.json
+copy_file mcp_config.json
 if [ -f "$SCRIPT_DIR/README.md" ]; then
   sed '/<!-- host-internal:start/,/<!-- host-internal:end -->/d' "$SCRIPT_DIR/README.md" > "$STAGE/README.md"
 fi

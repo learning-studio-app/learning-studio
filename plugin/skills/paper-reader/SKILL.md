@@ -1,7 +1,7 @@
 ---
 name: paper-reader
 description: "Guides adaptive, citation-anchored co-reading of research papers (inside a course or standalone via arXiv ID/URL or local PDF), extracts atomic propositions with exact section citations, scaffolds runnable implementations plus unit tests in the user workspace, and maps related papers and COPYRIGHT.md declarations. Use for LEARNING_STUDIO_PAPER_PROBE_V1, LEARNING_STUDIO_PAPER_CODE_V1, or direct requests to read or implement a paper."
-compatibility: "Portable across Antigravity, Claude Code, Codex, ChatGPT, VS Code, Zed, and Cursor. Uses local inbox write-back (inbox/PP-*.json, inbox/PC-*.json) or Learning Studio MCP tools. Never bypasses paywalls, login walls, or CAPTCHAs; the Learning Studio sidecar never executes code."
+compatibility: "Portable across Antigravity, Claude Code, Codex, ChatGPT, VS Code, Zed, and Cursor. Uses Learning Studio MCP tools directly (primary whenever connected, including Antigravity) or local inbox write-back (inbox/PP-*.json, inbox/PC-*.json) as fallback. Never bypasses paywalls, login walls, or CAPTCHAs; the Learning Studio sidecar never executes code."
 metadata:
   version: "2.0.0"
   author: "Learning Studio"
@@ -95,7 +95,7 @@ Key fields you may receive in `CONTEXT_JSON`:
 | `algorithm_name`, `section`, `framework`, `target_notes`, `existing_code_files`, `sidecar_executes_code`, `workspace_path` | *(Code only)* Present on `LEARNING_STUDIO_PAPER_CODE_V1` requests. |
 | `persona_fragment` | Optional sanitized machine-local persona override for role `paper_reader` (from `${dataRoot}/prompt_overrides/paper_reader.json`). |
 | `requested_agent` | Optional routing metadata only. |
-| `inbox_proposal_path` | Explicit single-writer inbox drop path: copy `CONTEXT_JSON.inbox_proposal_path` verbatim (ends in `inbox/<probe_id>.json` for a probe or `inbox/<request_id>.json` for a code scaffold; IDs already include their `PP-`/`PC-` prefix, so never double-prefix). Default write-back channel in single-engine hosts (such as Antigravity); works even when `no_course_mounted: true`. Write one JSON object `{ notes?, propositions?, sections?, code? }` without fences (note: `N-` note envelopes carrying `sections[]` or `code[]` must also include top-level `paper_id`). |
+| `inbox_proposal_path` | Fallback single-writer inbox drop path (used when MCP tools are unavailable): copy `CONTEXT_JSON.inbox_proposal_path` verbatim (ends in `inbox/<probe_id>.json` for a probe or `inbox/<request_id>.json` for a code scaffold; IDs already include their `PP-`/`PC-` prefix, so never double-prefix). Works even when `no_course_mounted: true`. Write one JSON object `{ notes?, propositions?, sections?, code? }` without fences (note: `N-` note envelopes carrying `sections[]` or `code[]` must also include top-level `paper_id`). |
 | `inbox_dir` | *(Probe only)* Optional absolute inbox directory path (e.g. `.../learner_repo/inbox`) when a course is mounted. For course gap remediation proposals (not bare propositions/notes/code), call `record_question` + `submit_remediation_proposal`. |
 | `skills`, `mcp_tools` | Advisory lists of relevant skills and MCP tool names (including `get_paper`, `update_paper`, `list_paper_code`, `read_paper_code`, `save_paper_code`, `upsert_proposition`, `save_note`, `submit_remediation_proposal`). |
 
@@ -221,11 +221,17 @@ Rules for propositions:
 
 **Deliver propositions (and paper notes/sections) via the first available channel:**
 
-1.  **Inbox write-back (`inbox_proposal_path`, default in single-engine hosts
-    such as Antigravity):** when `inbox_proposal_path` is provided and writable,
-    **copy the supplied `CONTEXT_JSON.inbox_proposal_path` verbatim** (it ends
-    in `inbox/<probe_id>.json` for a probe or `inbox/<request_id>.json` for a
-    code scaffold; IDs already include their `PP-` / `PC-` prefix, so **never
+1.  **MCP tools (primary whenever connected, including Antigravity):**
+    Call `upsert_proposition` (see the MCP table above; pass `provenance` such
+    as `{"paper_id": "..."}` — allowed `provenance` keys are strictly
+    `lecture_id`, `segment_id`, `paper_id`, `question_id`, and `note_id`; put
+    `section` strictly in `citations[]`, **never** in `provenance`). Pair with
+    `save_note` and `update_paper` when saving notes or extracted `sections[]`.
+2.  **Inbox write-back fallback (`inbox_proposal_path`, when MCP tools are
+    unavailable):** when `inbox_proposal_path` is provided and writable, **copy
+    the supplied `CONTEXT_JSON.inbox_proposal_path` verbatim** (it ends in
+    `inbox/<probe_id>.json` for a probe or `inbox/<request_id>.json` for a code
+    scaffold; IDs already include their `PP-` / `PC-` prefix, so **never
     double-prefix**). Write a single JSON object with no Markdown fences using
     your native file-write tool containing any combination of `{ "notes": [...],
     "propositions": [...], "sections": [...], "code": [...] }` (if ever writing
@@ -234,16 +240,11 @@ Rules for propositions:
     and reduces it during inbox reconciliation (even with
     `no_course_mounted: true`), bumps `papers_rev`/`notes_rev`, and records
     `delivery_status` (`pending` | `applied` | `error`) on probe history.
-2.  **MCP tool `upsert_proposition`** (see the MCP table above; pass
-    `provenance` such as `{"paper_id": "..."}` — allowed `provenance` keys are
-    strictly `lecture_id`, `segment_id`, `paper_id`, `question_id`, and
-    `note_id`; put `section` strictly in `citations[]`, **never** in
-    `provenance`).
 3.  **Course remediation proposal** (when also flagging a course gap): call
     `record_question` to obtain a `question_id`, then call
     `submit_remediation_proposal` (`{"proposal": { ... }}`) with
     `proposed_propositions[]` / `detected_propositions[]`.
-4.  **Manual fallback (neither inbox write-back nor MCP available):** print the
+4.  **Manual fallback (neither MCP nor inbox write-back available):** print the
     proposition in a fenced block and ask the learner to save it manually in the
     Paper Reader's **Notes & Propositions** tab. Do **not** tell the learner to
     paste a bare proposition or note JSON into **Import** — **Import** accepts

@@ -45,20 +45,22 @@ at `skills/<name>/SKILL.md` in the repository root):
     `learner_repo/notes/`, `learner_repo/papers/`, `learner_repo/courses/`, or
     the gap journal, and never run Git on `learner_repo/`. Deliver learner
     updates **only** via:
-    *   `proposal_path` (`<dataRoot>/learner_repo/inbox/<question_id>.json`) for
-        remediation proposals when provided and writable,
-    *   `inbox_proposal_path` — copy the supplied `CONTEXT_JSON.inbox_proposal_path`
-        verbatim (`<dataRoot>/learner_repo/inbox/<probe_id>.json`,
+    *   **Primary — Learning Studio MCP tools** (`submit_remediation_proposal`,
+        `upsert_proposition`, `save_note`, `save_paper_code`, `update_paper`,
+        `record_question`, etc.) whenever connected (including Antigravity via
+        `mcp_config.json`),
+    *   **Fallback — inbox file write-back** when MCP tools are unavailable:
+        `proposal_path` (`<dataRoot>/learner_repo/inbox/<question_id>.json`) for
+        remediation proposals when provided and writable, or
+        `inbox_proposal_path` copied verbatim from
+        `CONTEXT_JSON.inbox_proposal_path`
+        (`<dataRoot>/learner_repo/inbox/<probe_id>.json`,
         `<request_id>.json`, or `<note_id>.json`; IDs already include their
-        `PP-` / `PC-` / `N-` prefix, so **never double-prefix**). Used for
-        Paper Reader / Notes write-back (`{ paper_id?, notes?, propositions?,
+        `PP-` / `PC-` / `N-` prefix, so **never double-prefix**) for Paper
+        Reader / Notes write-back (`{ paper_id?, notes?, propositions?,
         sections?, code? }`; `N-` note envelopes carrying `sections[]` or
-        `code[]` **must** include top-level `paper_id`) — the default in
-        single-engine hosts such as Antigravity (reduced even with
-        `no_course_mounted: true`),
-    *   the matching Learning Studio MCP tool (`submit_remediation_proposal`,
-        `upsert_proposition`, `save_note`, `save_paper_code`) in MCP-connected
-        hosts, or
+        `code[]` **must** include top-level `paper_id`, reduced even with
+        `no_course_mounted: true`), or
     *   a fenced JSON block for manual **Import** if neither is available (note:
         **Import** accepts only `schemas/proposal.schema.json` remediation
         proposals tied to a recorded `question_id`, not bare notes,

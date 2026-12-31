@@ -915,22 +915,31 @@ export class LearningStudioMcpServer {
 
   async #proxyPost(route, body = {}) {
     const localDir = join(this.#dataRoot, 'local');
+    const doLoopback = this.#mods?.storageMod?.loopbackRequest;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const ep = await this.#waitForEndpoint(localDir, attempt === 0 ? 10 : 5);
       if (ep) {
         try {
-          const res = await fetch(`${ep.base_url}${route}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': ep.token },
-            body: JSON.stringify(body),
-          });
-          const text = await res.text();
+          const url = `${ep.base_url}${route}`;
+          const headers = { 'Content-Type': 'application/json', 'X-Sidecar-Token': ep.token };
+          const payload = JSON.stringify(body);
+          let status;
+          let text;
+          if (typeof doLoopback === 'function') {
+            const res = await doLoopback(url, { method: 'POST', headers, body: payload });
+            status = res.status;
+            text = res.buffer.toString('utf8');
+          } else {
+            const res = await fetch(url, { method: 'POST', headers, body: payload });
+            status = res.status;
+            text = await res.text();
+          }
           let json = null;
           try { json = JSON.parse(text); } catch { /* ignore */ }
-          if (!res.ok) {
+          if (status < 200 || status >= 300) {
             throw {
-              code: (json && json.error) || `http_${res.status}`,
-              status: res.status,
+              code: (json && json.error) || `http_${status}`,
+              status,
               ...(json && typeof json === 'object' ? json : {}),
             };
           }
@@ -1158,7 +1167,21 @@ export class LearningStudioMcpServer {
       case 'launch_studio_ui': {
         const theme = args.theme === 'dark' ? 'dark' : '';
         const openView = args.open_view === 'companion' ? 'companion' : 'studio';
-        const boot = await post('/_sidecar/bootstrap-url', { view: openView, theme });
+        let boot;
+        try {
+          boot = await post('/_sidecar/bootstrap-url', { view: openView, theme });
+        } catch (err) {
+          if (err && typeof err === 'object' && err.status === 404) {
+            return {
+              ok: true,
+              already_running: true,
+              hosted_ui: true,
+              message: 'Learning Studio UI is already running inside the host sidecar pane (open Learning Studio from the sidebar or Study Companion from the conversation toolbar).',
+              data_dir: this.#dataRoot,
+            };
+          }
+          throw err;
+        }
         return {
           ok: true,
           already_running: true,

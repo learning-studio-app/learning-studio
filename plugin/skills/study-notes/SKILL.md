@@ -1,7 +1,7 @@
 ---
 name: study-notes
 description: "Creates, refines, organizes, critiques, and synthesizes human-written and LLM-authored study notes anchored to lectures, concepts, propositions, or papers. Supports LLM-directed note instructions (expand, check reasoning for misconceptions, extract propositions and citations, turn confusion into targeted checks or supplemental lessons) and saves cleanly via save_note without writing directly to learner_repo/state/. Use for LEARNING_STUDIO_NOTE_V1 or study-note requests."
-compatibility: "Portable across Antigravity, Claude Code, Codex, ChatGPT, VS Code, Zed, and Cursor. Uses local inbox write-back (inbox/N-*.json) or Learning Studio MCP tools (save_note, list_notes, delete_note, list_propositions, upsert_proposition, record_question, submit_remediation_proposal)."
+compatibility: "Portable across Antigravity, Claude Code, Codex, ChatGPT, VS Code, Zed, and Cursor. Uses Learning Studio MCP tools directly (primary whenever connected, including Antigravity: save_note, list_notes, delete_note, list_propositions, upsert_proposition, record_question, submit_remediation_proposal) or local inbox write-back (inbox/N-*.json) as fallback."
 metadata:
   version: "2.0.0"
   author: "Learning Studio"
@@ -23,10 +23,11 @@ It supports **both**:
     my notes"*, *"turn my confusion into a targeted check or supplemental
     lesson"*).
 2.  **LLM-authored and LLM-assisted study notes** saved cleanly via the
-    supplied `inbox_proposal_path` (copy verbatim; ends in
-    `inbox/<note_id>.json` where `note_id` already starts with `N-`) drop file
-    or the **`save_note`** MCP tool (or printed as Markdown for manual entry in
-    the Notes drawer when neither is available).
+    **`save_note`** MCP tool (primary whenever connected, including
+    Antigravity), or as a fallback via the supplied `inbox_proposal_path` (copy
+    verbatim; ends in `inbox/<note_id>.json` where `note_id` already starts with
+    `N-`) drop file (or printed as Markdown for manual entry in the Notes
+    drawer when neither is available).
 
 > **Single-writer invariant:** Never write raw files directly into
 > `learner_repo/state/` or `learner_repo/notes/`, never edit `*.jsonl` files by
@@ -209,14 +210,14 @@ notes"*, or *"update my note with these fixes"*:
     refined learner notes. When updating a learner's existing note, prefer
     confirming large rewrites or summarizing the exact diff in chat so nothing
     the learner wrote is unexpectedly overwritten.
-4.  Save via `inbox_proposal_path` — copy `CONTEXT_JSON.inbox_proposal_path`
-    verbatim (ends in `inbox/<note_id>.json`; `note_id` already includes `N-`,
-    so never double-prefix) as a single JSON object
+4.  Save via the **`save_note`** MCP tool (primary whenever connected,
+    including Antigravity; flat top-level arguments; defaults `author` to
+    `"llm"`; pass `note_id` to update in place, omit to create), or fall back
+    to `inbox_proposal_path` — copy `CONTEXT_JSON.inbox_proposal_path` verbatim
+    (ends in `inbox/<note_id>.json`; `note_id` already includes `N-`, so never
+    double-prefix) as a single JSON object
     `{"notes": [...], "propositions": [...]}` with no fences (adding top-level
-    `"paper_id"` whenever `sections[]` or `code[]` are included) when provided
-    in a single-engine host, or via the **`save_note`** MCP tool (flat
-    top-level arguments; defaults `author` to `"llm"`; pass `note_id` to update
-    in place, omit to create).
+    `"paper_id"` whenever `sections[]` or `code[]` are included).
 
 ### C. Organize, refine & synthesize across notes
 
@@ -250,12 +251,16 @@ Always keep notes wired into Learning Studio's knowledge graph:
     (`record_question` + `submit_remediation_proposal`, `proposal_path`, or
     manual **Import**).
 
-## Delivery order (inbox write-back, MCP, or manual copy)
+## Delivery order (MCP primary, inbox fallback, or manual copy)
 
-1.  **Inbox write-back (`inbox_proposal_path`, default in single-engine hosts
-    such as Antigravity):** when `inbox_proposal_path` is provided and writable,
-    **copy the supplied `CONTEXT_JSON.inbox_proposal_path` verbatim** (it ends
-    in `inbox/<note_id>.json`; `note_id` already starts with `N-`, so **never
+1.  **MCP tools (`save_note` / `upsert_proposition`, primary whenever connected,
+    including Antigravity):** call `save_note` (flat arguments) and/or
+    `upsert_proposition` (or embed new propositions in
+    `proposed_propositions[]` inside a remediation proposal).
+2.  **Inbox write-back fallback (`inbox_proposal_path`, when MCP tools are
+    unavailable):** when `inbox_proposal_path` is provided and writable, **copy
+    the supplied `CONTEXT_JSON.inbox_proposal_path` verbatim** (it ends in
+    `inbox/<note_id>.json`; `note_id` already starts with `N-`, so **never
     double-prefix** as `N-N-...`). Write one JSON object with no Markdown fences
     using your native file-write tool:
     `{"paper_id": "...", "notes": [...], "propositions": [...], "sections": [...], "code": [...]}`
@@ -264,14 +269,12 @@ Always keep notes wired into Learning Studio's knowledge graph:
     rejects them with `paper_id_required`). Learning Studio's single writer
     validates and reduces it during inbox reconciliation (even with
     `no_course_mounted: true`) and bumps `notes_rev`/`papers_rev`.
-2.  **MCP tools (`save_note` / `upsert_proposition`):** in MCP-connected hosts,
-    call `save_note` (flat arguments) and/or `upsert_proposition` (or embed new
-    propositions in `proposed_propositions[]` inside a remediation proposal).
-3.  **Flagging gaps / proposing checks or lessons:** use `proposal_path` (if
-    present, ending in `/inbox/<question_id>.json`, single JSON object without
-    fences) or `submit_remediation_proposal` (`{"proposal": { ... }}`, after
-    `record_question` if no `question_id` exists yet).
-4.  **Manual fallback (when neither inbox write-back nor MCP is available):**
+3.  **Flagging gaps / proposing checks or lessons:** call
+    `submit_remediation_proposal` (`{"proposal": { ... }}`, after
+    `record_question` if no `question_id` exists yet), or fall back to
+    `proposal_path` (if present, ending in `/inbox/<question_id>.json`, single
+    JSON object without fences).
+4.  **Manual fallback (when neither MCP nor inbox write-back is available):**
     do **not** ask for wider file access or write raw files into
     `learner_repo/`. Print the clean Markdown note (or extracted propositions)
     and tell the learner they can paste it into Learning Studio's **Notes**

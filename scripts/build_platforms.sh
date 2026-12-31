@@ -247,6 +247,7 @@ fi
 for f in \
   "$MCP_SERVER" \
   "$PLUGIN_DIR/plugin.json" \
+  "$PLUGIN_DIR/mcp_config.json" \
   "$PLUGIN_DIR/install.sh" \
   "$PLUGIN_DIR/package_portable.sh" \
   "$PLUGIN_DIR/README.md" \
@@ -357,7 +358,7 @@ build_antigravity() {
   local dir="$1"
   local sc="$dir/sidecars/learning_studio"
   mkdir -p "$dir/sidecars"
-  cp "$PLUGIN_DIR/plugin.json" "$PLUGIN_DIR/install.sh" "$PLUGIN_DIR/package_portable.sh" "$dir/"
+  cp "$PLUGIN_DIR/plugin.json" "$PLUGIN_DIR/mcp_config.json" "$PLUGIN_DIR/install.sh" "$PLUGIN_DIR/package_portable.sh" "$dir/"
   sed '/<!-- host-internal:start/,/<!-- host-internal:end -->/d' "$PLUGIN_DIR/README.md" > "$dir/README.md"
   cp -R "$PLUGIN_DIR/assets" "$PLUGIN_DIR/rules" "$dir/"
   install_skills "$dir/skills"

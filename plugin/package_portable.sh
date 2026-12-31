@@ -307,7 +307,7 @@ fi
 # ---------------------------------------------------------------------------
 
 for required in \
-  plugin.json README.md install.sh assets/logo.svg rules/AGENTS.md \
+  plugin.json mcp_config.json README.md install.sh assets/logo.svg rules/AGENTS.md \
   "$SIDECAR_REL/sidecar.json" "$SIDECAR_REL/package.json" "$SIDECAR_REL/main.mjs" \
   "$SIDECAR_REL/catalog/catalog.json"; do
   [ -f "$SCRIPT_DIR/$required" ] || die "incomplete source tree: missing $required"
@@ -492,7 +492,7 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/learning-studio-pkg.XXXXXX")"
 if [ "$MAKE_TARBALL" -eq 1 ]; then
   ROOT="$STAGE/$PLUGIN_NAME"
   mkdir -p "$ROOT/$SIDECAR_REL"
-  cp "$SCRIPT_DIR/plugin.json" "$SCRIPT_DIR/README.md" "$SCRIPT_DIR/install.sh" "$ROOT/"
+  cp "$SCRIPT_DIR/plugin.json" "$SCRIPT_DIR/mcp_config.json" "$SCRIPT_DIR/README.md" "$SCRIPT_DIR/install.sh" "$ROOT/"
   cp "${BASH_SOURCE[0]}" "$ROOT/package_portable.sh"
   # The portable README carries no host-specific section: drop the block
   # between the host-internal markers (works with GNU and BSD sed).

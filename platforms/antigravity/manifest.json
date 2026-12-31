@@ -6,6 +6,7 @@
   "plugin_root": "../../plugin",
   "plugin_manifest": "../../plugin/plugin.json",
   "sidecar_manifest": "../../plugin/sidecars/learning_studio/sidecar.json",
+  "mcp_config": "../../plugin/mcp_config.json",
   "mcp_server": "../../core/mcp/server.mjs",
   "rules": ["../../plugin/rules/AGENTS.md"],
   "skills_dir": "../../plugin/skills",

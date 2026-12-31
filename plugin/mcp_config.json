@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "learning-studio": {
+      "command": "node",
+      "args": ["mcp/server.mjs"]
+    }
+  }
+}

@@ -61,6 +61,7 @@ learning-studio/
 │   └── chatgpt-codex/           # .codex-plugin/, .mcp.json, AGENTS.md, openapi.yaml
 ├── plugin/                      # Lightweight, course-free Antigravity plugin & shared engine
 │   ├── plugin.json              # Plugin manifest
+│   ├── mcp_config.json          # Registers mcp/server.mjs directly in Antigravity
 │   ├── install.sh               # Local installer (course-free default; dynamic skills + MCP)
 │   ├── package_portable.sh      # Reproducible tarball (~670 KB / ~0.65 MiB) & series/catalog/MCP export
 │   ├── rules/AGENTS.md          # Always-on routing rule for all 8 LEARNING_STUDIO_*_V1 markers

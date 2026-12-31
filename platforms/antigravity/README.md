@@ -24,14 +24,24 @@ tarball; zero bundled courses, media, or labs), combining:
     `github.com` for mounting official course Git repositories; all other
     outbound HTTP is blocked by default; never enable unrestricted network).
     Add any custom catalog or course Git host explicitly only when needed.
-- **Scoped agent permissions** (`sidecar.json`):
-  - `${PLUGIN_DATA}/learner_repo/inbox` — **default write-back channel** for
-    Antigravity: tutor remediation proposals (`inbox/<question_id>.json`) plus
-    Paper Reader and Notes envelopes (copy `CONTEXT_JSON.inbox_proposal_path`
-    verbatim — `inbox/<probe_id>.json`, `inbox/<request_id>.json`, or
-    `inbox/<note_id>.json`; IDs already carry their `PP-`/`PC-`/`N-` prefix),
-    reduced by the single writer as `{ paper_id?, notes[], propositions[],
-    sections[], code[] }` even when `no_course_mounted: true`.
+- **Direct MCP server & writer-lock coordination (`plugin/mcp_config.json`):**
+  Registers `mcp/server.mjs` (copied from `core/mcp/server.mjs` — **33 tools**,
+  **9 resources**, plus 2 resource templates; `update_prompt_override` /
+  `reset_prompt_override` are UI-only) directly with Antigravity. Both the
+  hosted sidecar and `mcp/server.mjs` participate symmetrically in
+  `local/.writer.lock` and `local/.writer.endpoint` (`0600`, loopback-only
+  `127.0.0.1` via proxy-bypassing `loopbackRequest`): whichever process starts
+  first owns the sole writer lock and publishes its loopback endpoint, and the
+  second proxies cleanly to it (with automatic re-election if the writer exits).
+- **Scoped agent permissions (`sidecar.json`):**
+  - `${PLUGIN_DATA}/learner_repo/inbox` — **fallback write-back channel** when
+    MCP tools are unavailable: tutor remediation proposals
+    (`inbox/<question_id>.json`) plus Paper Reader and Notes envelopes (copy
+    `CONTEXT_JSON.inbox_proposal_path` verbatim — `inbox/<probe_id>.json`,
+    `inbox/<request_id>.json`, or `inbox/<note_id>.json`; IDs already carry
+    their `PP-`/`PC-`/`N-` prefix), reduced by the single writer as
+    `{ paper_id?, notes[], propositions[], sections[], code[] }` even when
+    `no_course_mounted: true`.
   - `${PLUGIN_DATA}/authored_courses` — locally authored/forked course repos.
   - `${PLUGIN_DATA}/settings.json` — user settings (parallel swarm workers,
     default Ask agent/model, Git defaults).
@@ -40,16 +50,6 @@ tarball; zero bundled courses, media, or labs), combining:
   `book-to-course`, `paper-reader`, and `study-notes`.
 - **Always-on routing rule** (`plugin/rules/AGENTS.md`) covering all 8
   `LEARNING_STUDIO_*_V1` protocol markers.
-- **Single-engine default & MCP server warning:** Antigravity uses the native
-  sidecar + inbox write-back (`inbox/PP-*.json`, `inbox/PC-*.json`,
-  `inbox/N-*.json`, `inbox/<question_id>.json`) by default. **Do not run a
-  separate `mcp/server.mjs` instance pointed at `$PLUGIN_DATA` while the
-  Antigravity sidecar is running** — keep Antigravity strictly single-engine so
-  the sidecar owns `WriterLock` and reduces inbox drops cleanly. The bundled
-  `mcp/server.mjs` (copied from `core/mcp/server.mjs` — **33 tools**, **9
-  resources**, plus 2 resource templates; `update_prompt_override` /
-  `reset_prompt_override` are UI-only) is included for external MCP hosts or
-  standalone data directories.
 
 ## Build a portable bundle
 

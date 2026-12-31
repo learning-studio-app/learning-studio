@@ -28,6 +28,7 @@ import {
   mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 export const MAX_PROPOSAL_BYTES = 64 * 1024;
@@ -721,6 +722,52 @@ export function removeWriterEndpoint(localDir, { pid = process.pid, token = null
   } catch {
     return false;
   }
+}
+
+/**
+ * Performs a direct loopback HTTP request (`127.0.0.1`) bypassing any
+ * `HTTP_PROXY`/`HTTPS_PROXY` environment variables so writer-endpoint proxy
+ * traffic stays strictly local inside host sandboxes.
+ */
+export function loopbackRequest(url, { method = 'POST', headers = {}, body = null, timeoutMs = 30_000 } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new StorageError('invalid_endpoint');
+  }
+  if (!ENDPOINT_URL_RE.test(parsed.origin)) throw new StorageError('invalid_endpoint');
+  const port = Number(parsed.port);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new StorageError('invalid_endpoint');
+  return new Promise((resolveReq, rejectReq) => {
+    const req = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method,
+        headers,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          resolveReq({
+            status: res.statusCode || 500,
+            headers: res.headers,
+            buffer: Buffer.concat(chunks),
+          });
+        });
+        res.on('error', rejectReq);
+      },
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('loopback_timeout'));
+    });
+    req.on('error', rejectReq);
+    if (body !== null && body !== undefined) req.write(body);
+    req.end();
+  });
 }
 
 /** Single writer per data root. Reaps dead PIDs and stale heartbeats (>6× interval). */
