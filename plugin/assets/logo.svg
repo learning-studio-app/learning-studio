@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="ls-logo-title">
+  <title id="ls-logo-title">Learning Studio</title>
+  <!-- Tile: carries its own contrast, so the mark reads on light and dark hosts. -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#2A6B67"/>
+  <rect x="3.25" y="3.25" width="57.5" height="57.5" rx="12.75" fill="#103C3B"/>
+  <!-- Bridge over a gap: two known concepts joined through the one being learned.
+       Drawn as filled shapes (no strokes) so every renderer agrees at small sizes. -->
+  <path d="M16.87 18.01 Q32 0.99 47.13 18.01 L44.87 19.99 Q32 5.01 19.13 19.99 Z" fill="#5EC4B6"/>
+  <circle cx="18" cy="19" r="3.5" fill="#5EC4B6"/>
+  <circle cx="46" cy="19" r="3.5" fill="#5EC4B6"/>
+  <circle cx="32" cy="11" r="4.25" fill="#103C3B"/>
+  <circle cx="32" cy="11" r="3.25" fill="#F2B24C"/>
+  <!-- Open book with a spine. -->
+  <path d="M32 31 C26 27.5 18 27 11 28.5 V50.5 C18 49 26 49.5 32 53 C38 49.5 46 49 53 50.5 V28.5 C46 27 38 27.5 32 31 Z" fill="#F4F1E8"/>
+  <rect x="30.9" y="30.2" width="2.2" height="23" rx="1.1" fill="#103C3B"/>
+</svg>

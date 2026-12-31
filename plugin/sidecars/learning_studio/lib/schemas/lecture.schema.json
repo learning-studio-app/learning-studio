@@ -1,0 +1,449 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lectures/LXX.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "course_id": {
+      "type": "string"
+    },
+    "lecture_id": {
+      "type": "string",
+      "pattern": "^L(0[1-9]|1[0-9]|2[0-4])$"
+    },
+    "version": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "full"
+      ]
+    },
+    "phase_id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "expected_tier": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "duration_min": {
+      "type": "integer"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "builds_on": {
+      "type": "object"
+    },
+    "feeds_into": {
+      "type": "object"
+    },
+    "objectives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "objective_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "concept_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+            }
+          },
+          "bloom": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bloom",
+          "concept_ids",
+          "objective_id",
+          "text"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "teaches": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+      }
+    },
+    "previews": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+      }
+    },
+    "reviews": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+      }
+    },
+    "assumes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+      }
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "start_min": {
+            "type": "integer"
+          },
+          "duration_min": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "video",
+              "manim",
+              "diagram",
+              "reading",
+              "paper",
+              "exercise",
+              "quiz",
+              "break",
+              "recap"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "objective_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "concept_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+            }
+          },
+          "content": {
+            "type": "object",
+            "properties": {
+              "section": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          },
+          "tutor_context": {
+            "type": "string"
+          },
+          "prediction": {
+            "type": "object",
+            "properties": {
+              "prompt_md": {
+                "type": "string"
+              },
+              "hint_md": {
+                "type": "string"
+              },
+              "expected_key_idea_md": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "prompt_md"
+            ],
+            "additionalProperties": true
+          },
+          "proposition_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^P-[a-z0-9][a-z0-9._-]{1,79}$"
+            }
+          }
+        },
+        "required": [
+          "concept_ids",
+          "content",
+          "duration_min",
+          "kind",
+          "objective_ids",
+          "order",
+          "segment_id",
+          "start_min",
+          "tier",
+          "title",
+          "tutor_context"
+        ],
+        "additionalProperties": true
+      },
+      "minItems": 1
+    },
+    "media": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "manim",
+              "diagram"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "alt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "media_id",
+          "kind",
+          "title",
+          "alt"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "paper",
+              "book",
+              "video",
+              "doc"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "kind",
+          "title",
+          "url"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "exercises": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "exercise_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "objective_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "est_min": {
+            "type": "integer"
+          },
+          "brief_md": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "test_class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "test_command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starter_status": {
+            "type": "string",
+            "enum": [
+              "bundled_runnable",
+              "guided_spec"
+            ]
+          },
+          "target_module": {
+            "type": "string"
+          },
+          "suggested_test_class": {
+            "type": "string"
+          },
+          "starter_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "test_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "test_command_cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "exercise_id",
+          "title",
+          "objective_ids",
+          "est_min",
+          "brief_md",
+          "functions",
+          "test_class",
+          "test_command"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "quizzes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "quiz_id": {
+            "type": "string"
+          },
+          "band": {
+            "type": "string",
+            "enum": [
+              "baseline",
+              "remedial",
+              "stretch"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "mcq"
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 6
+          },
+          "answer_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "concept_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+            }
+          }
+        },
+        "required": [
+          "quiz_id",
+          "band",
+          "type",
+          "prompt",
+          "choices",
+          "answer_index",
+          "explanation",
+          "concept_ids"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "lecture_id",
+    "version",
+    "status",
+    "title",
+    "expected_tier",
+    "duration_min",
+    "objectives",
+    "teaches",
+    "reviews",
+    "assumes",
+    "segments",
+    "media",
+    "resources",
+    "exercises",
+    "quizzes"
+  ],
+  "additionalProperties": true
+}

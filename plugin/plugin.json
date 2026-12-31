@@ -1,0 +1,14 @@
+{
+  "name": "learning-studio",
+  "displayName": "Learning Studio",
+  "version": "1.0.0",
+  "description": "Study technical courses, read research papers, and take notes with an adaptive tutor.",
+  "category": "learning",
+  "keywords": ["learning", "course", "tutor", "papers", "notes", "spaced-repetition"],
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Learning Studio.",
+    "Show me my active prerequisite bridges.",
+    "Quiz me on my due review concepts."
+  ]
+}

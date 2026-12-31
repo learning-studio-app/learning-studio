@@ -1,0 +1,361 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "course.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "course_id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "subtitle": {
+      "type": "string"
+    },
+    "description_md": {
+      "type": "string"
+    },
+    "total_lectures": {
+      "type": "integer"
+    },
+    "lecture_duration_min": {
+      "type": "integer"
+    },
+    "core_hours": {
+      "type": "integer"
+    },
+    "tiers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "name",
+          "tier"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "phase_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "lecture_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^L(0[1-9]|1[0-9]|2[0-4])$"
+            }
+          }
+        },
+        "required": [
+          "lecture_ids",
+          "outcome",
+          "phase_id",
+          "summary",
+          "title"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "lectures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "lecture_id": {
+            "type": "string",
+            "pattern": "^L(0[1-9]|1[0-9]|2[0-4])$"
+          },
+          "phase_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "expected_tier": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "duration_min": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "full",
+              "roadmap"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "teaches": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+            }
+          },
+          "previews": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+            }
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+            }
+          },
+          "assumes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+            }
+          }
+        },
+        "required": [
+          "assumes",
+          "duration_min",
+          "expected_tier",
+          "file",
+          "lecture_id",
+          "phase_id",
+          "previews",
+          "reviews",
+          "status",
+          "summary",
+          "teaches",
+          "title"
+        ],
+        "additionalProperties": true
+      },
+      "minItems": 1
+    },
+    "files": {
+      "type": "object"
+    },
+    "gap_policy": {
+      "type": "object",
+      "properties": {
+        "mastery_prior": {
+          "type": "number"
+        },
+        "probe_weights": {
+          "type": "object",
+          "properties": {
+            "definitional": {
+              "type": "number"
+            },
+            "procedural": {
+              "type": "number"
+            },
+            "conceptual": {
+              "type": "number"
+            },
+            "analytical": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "analytical",
+            "conceptual",
+            "definitional",
+            "procedural"
+          ],
+          "additionalProperties": true
+        },
+        "default_probe": {
+          "type": "string",
+          "enum": [
+            "definitional",
+            "procedural",
+            "conceptual",
+            "analytical"
+          ]
+        },
+        "probe_heuristics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "probe": {
+                "type": "string",
+                "enum": [
+                  "definitional",
+                  "procedural",
+                  "conceptual",
+                  "analytical"
+                ]
+              },
+              "patterns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "patterns",
+              "probe"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "same_tier_prerequisite_depth": {
+          "type": "number"
+        },
+        "severity_thresholds": {
+          "type": "object",
+          "properties": {
+            "minor": {
+              "type": "number"
+            },
+            "moderate": {
+              "type": "number"
+            },
+            "severe": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "minor",
+            "moderate",
+            "severe"
+          ],
+          "additionalProperties": true
+        },
+        "overlay_cap_min": {
+          "type": "integer"
+        },
+        "op_est_min": {
+          "type": "object"
+        },
+        "actions": {
+          "type": "object"
+        },
+        "future_lectures": {
+          "type": "object"
+        },
+        "frontier_walk": {
+          "type": "object",
+          "properties": {
+            "max_depth": {
+              "type": "integer"
+            },
+            "max_questions": {
+              "type": "integer"
+            },
+            "mastery_below": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "mastery_below",
+            "max_depth",
+            "max_questions"
+          ],
+          "additionalProperties": true
+        },
+        "mastery_update": {
+          "type": "object"
+        },
+        "gap_resolution": {
+          "type": "object",
+          "properties": {
+            "consecutive_correct": {
+              "type": "integer"
+            },
+            "min_mastery": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "consecutive_correct",
+            "min_mastery"
+          ],
+          "additionalProperties": true
+        },
+        "status_thresholds": {
+          "type": "object",
+          "properties": {
+            "proficient": {
+              "type": "number"
+            },
+            "mastered": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "mastered",
+            "proficient"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "mastery_prior",
+        "probe_weights",
+        "severity_thresholds",
+        "same_tier_prerequisite_depth",
+        "overlay_cap_min"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "course_id",
+    "version",
+    "title",
+    "tiers",
+    "phases",
+    "lectures",
+    "gap_policy"
+  ],
+  "additionalProperties": true
+}

@@ -1,0 +1,16 @@
+{
+  "name": "learning-studio-sidecar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Learning Studio sidecar: adaptive courses, paper reader, study notes, and a contrast-based gap engine. Pure Node.js ESM, no npm dependencies.",
+  "main": "main.mjs",
+  "engines": {
+    "node": ">=22.21 <23 || >=24.5"
+  },
+  "scripts": {
+    "start": "node main.mjs",
+    "preview": "node main.mjs --standalone --simulate-tutor",
+    "test": "node --test test/"
+  }
+}

@@ -1,0 +1,79 @@
+{
+ "schema_version": 1,
+ "course_id": "fixture-llm-jax",
+ "title": "Fixture · LLM engineering in JAX",
+ "version": 1,
+ "phases": [
+  {
+   "phase_id": "P1",
+   "title": "Foundations",
+   "lecture_ids": [
+    "L01",
+    "L02",
+    "L03",
+    "L04"
+   ]
+  },
+  {
+   "phase_id": "P2",
+   "title": "Systems",
+   "lecture_ids": [
+    "L05"
+   ]
+  }
+ ],
+ "lectures": [
+  {
+   "lecture_id": "L01",
+   "title": "JAX execution model, autodiff, BPE & FLOP arithmetic",
+   "phase_id": "P1",
+   "expected_tier": 2,
+   "status": "full",
+   "file": "lectures/L01.json"
+  },
+  {
+   "lecture_id": "L02",
+   "title": "Autodiff deep dive",
+   "phase_id": "P1",
+   "expected_tier": 2,
+   "status": "roadmap"
+  },
+  {
+   "lecture_id": "L03",
+   "title": "Tokenization at scale",
+   "phase_id": "P1",
+   "expected_tier": 3,
+   "status": "roadmap"
+  },
+  {
+   "lecture_id": "L04",
+   "title": "Transformer from scratch",
+   "phase_id": "P1",
+   "expected_tier": 3,
+   "status": "roadmap"
+  },
+  {
+   "lecture_id": "L05",
+   "title": "FlashAttention",
+   "phase_id": "P2",
+   "expected_tier": 4,
+   "status": "roadmap"
+  }
+ ],
+ "gap_policy": {
+  "mastery_prior": 0.3,
+  "same_tier_prerequisite_depth": 0.5,
+  "overlay_cap_min": 30,
+  "probe_weights": {
+   "definitional": 1.0,
+   "procedural": 0.75,
+   "conceptual": 0.5,
+   "analytical": 0.25
+  },
+  "severity_thresholds": {
+   "minor": 0.25,
+   "moderate": 0.6,
+   "severe": 1.2
+  }
+ }
+}

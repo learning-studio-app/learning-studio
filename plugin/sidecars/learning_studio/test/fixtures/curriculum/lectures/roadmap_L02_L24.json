@@ -1,0 +1,66 @@
+{
+ "schema_version": 1,
+ "lectures": [
+  {
+   "lecture_id": "L02",
+   "title": "Autodiff deep dive",
+   "phase_id": "P1",
+   "expected_tier": 2,
+   "summary": "Custom rules and higher-order derivatives.",
+   "teaches": [
+    "autodiff.computational_graph"
+   ],
+   "reviews": [
+    "autodiff.vjp_reverse_mode"
+   ],
+   "assumes": [
+    "math.jacobian",
+    "jax.grad"
+   ],
+   "objectives": [
+    "Write a custom VJP."
+   ]
+  },
+  {
+   "lecture_id": "L03",
+   "title": "Tokenization at scale",
+   "phase_id": "P1",
+   "expected_tier": 3,
+   "summary": "Fast BPE.",
+   "teaches": [],
+   "reviews": [
+    "tfm.bpe_tokenization"
+   ],
+   "assumes": []
+  },
+  {
+   "lecture_id": "L04",
+   "title": "Transformer from scratch",
+   "phase_id": "P1",
+   "expected_tier": 3,
+   "summary": "Attention and blocks.",
+   "teaches": [
+    "tfm.self_attention"
+   ],
+   "reviews": [],
+   "assumes": [
+    "jax.grad"
+   ]
+  },
+  {
+   "lecture_id": "L05",
+   "title": "FlashAttention",
+   "phase_id": "P2",
+   "expected_tier": 4,
+   "summary": "IO-aware attention.",
+   "teaches": [
+    "sys.flash_attention",
+    "sys.roofline_model"
+   ],
+   "reviews": [],
+   "assumes": [
+    "tfm.self_attention"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,152 @@
+{
+  "name": "learning-studio",
+  "displayName": "Learning Studio",
+  "description": "Git-native adaptive learning studio with interactive web UI, contrast gap engine, parallel course authoring, book-to-course workflows, MCP server, and @learning-studio chat participant.",
+  "version": "1.0.0",
+  "publisher": "learning-studio",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/learning-studio-app/learning-studio.git"
+  },
+  "homepage": "https://github.com/learning-studio-app/learning-studio#readme",
+  "bugs": {
+    "url": "https://github.com/learning-studio-app/learning-studio/issues"
+  },
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Education",
+    "Machine Learning",
+    "Other"
+  ],
+  "keywords": [
+    "learning",
+    "tutor",
+    "course",
+    "mcp",
+    "llm",
+    "jax",
+    "curriculum"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onView:learningStudio.studio",
+    "onView:learningStudio.companion",
+    "onCommand:learningStudio.openStudio",
+    "onCommand:learningStudio.openCompanion",
+    "onCommand:learningStudio.createCourse",
+    "onCommand:learningStudio.openSettings",
+    "onChatParticipant:learning-studio.tutor"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "learning-studio",
+          "title": "Learning Studio",
+          "icon": "assets/logo.svg"
+        }
+      ]
+    },
+    "views": {
+      "learning-studio": [
+        {
+          "type": "webview",
+          "id": "learningStudio.studio",
+          "name": "Studio",
+          "contextualTitle": "Learning Studio"
+        },
+        {
+          "type": "webview",
+          "id": "learningStudio.companion",
+          "name": "Companion",
+          "contextualTitle": "Study Companion"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "learningStudio.openStudio",
+        "title": "Open Studio",
+        "category": "Learning Studio"
+      },
+      {
+        "command": "learningStudio.openCompanion",
+        "title": "Open Companion",
+        "category": "Learning Studio"
+      },
+      {
+        "command": "learningStudio.createCourse",
+        "title": "Create Course",
+        "category": "Learning Studio"
+      },
+      {
+        "command": "learningStudio.openSettings",
+        "title": "Open Settings",
+        "category": "Learning Studio"
+      }
+    ],
+    "chatParticipants": [
+      {
+        "id": "learning-studio.tutor",
+        "name": "learning-studio",
+        "fullName": "Learning Studio",
+        "description": "Ask pinned lecture questions, track prerequisite gaps, create courses, and evolve existing courses.",
+        "isSticky": false,
+        "commands": [
+          {
+            "name": "status",
+            "description": "Show active course series, progress, open gaps, and course drafts."
+          },
+          {
+            "name": "ask",
+            "description": "Record a pinned question against the active lecture and run gap analysis."
+          },
+          {
+            "name": "create",
+            "description": "Open the Learning Studio Create Course flow or initialize a draft."
+          },
+          {
+            "name": "evolve",
+            "description": "Start a local contribution branch to update an existing course."
+          },
+          {
+            "name": "open",
+            "description": "Launch the Learning Studio webview panel."
+          }
+        ]
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "learningStudio.mcp",
+        "label": "Learning Studio MCP Server"
+      }
+    ],
+    "configuration": {
+      "title": "Learning Studio",
+      "properties": {
+        "learningStudio.parallelWorkers": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "Number of concurrent lecture-authoring workers used after approving a concept graph."
+        },
+        "learningStudio.dataDir": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute directory where Learning Studio stores the private learner Git repo, authored_courses/, and settings.json. Defaults to ~/.learning-studio."
+        },
+        "learningStudio.nodePath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "node",
+          "description": "Path to the Node.js (>=22.21 <23 or >=24.5) executable used to launch the local HTTP server and MCP server."
+        }
+      }
+    }
+  }
+}

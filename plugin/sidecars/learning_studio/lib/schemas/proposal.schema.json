@@ -1,0 +1,381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "inbox/<question_id>.json (tutor proposal)",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "question_id": {
+      "type": "string"
+    },
+    "lecture_id": {
+      "type": "string",
+      "pattern": "^(?:L(0[1-9]|1[0-9]|2[0-4])|SUP-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{8})$"
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "bridge",
+        "clarify",
+        "no_gap",
+        "stretch"
+      ]
+    },
+    "rationale": {
+      "type": "string"
+    },
+    "primary_concept_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "detected_concepts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "concept_id": {
+            "type": "string",
+            "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+          },
+          "probe": {
+            "type": "string",
+            "enum": [
+              "definitional",
+              "procedural",
+              "conceptual",
+              "analytical"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "concept_id",
+          "confidence",
+          "probe"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "answer_summary": {
+      "type": "string"
+    },
+    "proposed_ops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "lecture_id": {
+            "type": "string",
+            "pattern": "^L(0[1-9]|1[0-9]|2[0-4])$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "insert_bridge_card",
+              "insert_pop_question",
+              "insert_resource",
+              "add_warmup_review",
+              "add_prereq_gate",
+              "annotate_segment",
+              "insert_stretch_card",
+              "suggest_skip",
+              "insert_lesson"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "segment_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "position": {
+                "type": "string",
+                "enum": [
+                  "before",
+                  "after",
+                  "start",
+                  "end"
+                ]
+              }
+            },
+            "required": [
+              "position",
+              "segment_id"
+            ],
+            "additionalProperties": false
+          },
+          "est_min": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "payload": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "lecture_id",
+          "type",
+          "anchor",
+          "payload"
+        ],
+        "additionalProperties": true,
+        "if": {
+          "properties": {
+            "type": {
+              "const": "insert_lesson"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "anchor": {
+              "properties": {
+                "segment_id": {
+                  "type": "null"
+                },
+                "position": {
+                  "enum": [
+                    "before",
+                    "after"
+                  ]
+                }
+              }
+            },
+            "payload": {
+              "required": [
+                "title",
+                "reason_md",
+                "est_min",
+                "concept_ids",
+                "segments"
+              ],
+              "properties": {
+                "est_min": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 60
+                },
+                "concept_ids": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 6
+                },
+                "segments": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "detected_propositions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "proposition_id": {
+            "type": "string",
+            "pattern": "^(?:P|PROP)-[a-z0-9][a-z0-9._-]{1,79}$"
+          },
+          "probe": {
+            "type": "string",
+            "enum": [
+              "definitional",
+              "procedural",
+              "conceptual",
+              "analytical"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "misconception_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "proposition_id"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "proposed_propositions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "proposition_id": {
+            "type": "string",
+            "pattern": "^(?:P|PROP)-[a-z0-9][a-z0-9._-]{1,79}$"
+          },
+          "concept_id": {
+            "type": "string",
+            "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+          },
+          "claim_md": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "definition",
+              "theorem",
+              "mechanism",
+              "tradeoff",
+              "empirical",
+              "intuition"
+            ]
+          },
+          "premises": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:P|PROP)-[a-z0-9][a-z0-9._-]{1,79}$"
+            }
+          },
+          "citations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "source_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "pattern": "^https://"
+                },
+                "arxiv_id": {
+                  "type": "string"
+                },
+                "authors": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "year": {
+                  "type": "integer",
+                  "minimum": 1900,
+                  "maximum": 2100
+                },
+                "section": {
+                  "type": "string"
+                },
+                "pages": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "section"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "taught_in": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^L(0[1-9]|1[0-9]|2[0-4])$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "concept_id",
+          "claim_md",
+          "premises",
+          "citations"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "unmapped_concept": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "suggested_tier": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "suggested_prerequisites": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+              }
+            }
+          },
+          "required": [
+            "label",
+            "suggested_prerequisites",
+            "suggested_tier"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "question_id",
+    "lecture_id",
+    "decision",
+    "rationale",
+    "primary_concept_id",
+    "detected_concepts",
+    "answer_summary",
+    "proposed_ops"
+  ],
+  "additionalProperties": false
+}

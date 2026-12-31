@@ -1,0 +1,10 @@
+id = "learning-studio"
+name = "Learning Studio"
+version = "1.0.0"
+schema_version = 1
+authors = ["Learning Studio Contributors"]
+description = "Git-native adaptive learning studio MCP context server: study lectures, track prerequisite gaps, author courses from objectives or books, evolve courses via Git branches, and launch the interactive web UI."
+repository = "https://github.com/learning-studio-app/learning-studio"
+
+[context_servers.learning-studio]
+name = "Learning Studio"

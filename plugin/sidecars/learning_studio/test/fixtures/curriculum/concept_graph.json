@@ -1,0 +1,691 @@
+{
+ "schema_version": 1,
+ "concepts": [
+  {
+   "concept_id": "math.partial_derivatives",
+   "tier": 1,
+   "title": "Partial derivatives",
+   "prerequisites": [],
+   "keywords": [
+    "partial derivative",
+    "partial derivatives"
+   ],
+   "remedial_bridge_summary": "Partial derivatives: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "math.partial_derivatives.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Partial derivatives?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "math.partial_derivatives.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Partial derivatives: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "math.chain_rule",
+   "tier": 1,
+   "title": "Chain rule",
+   "prerequisites": [
+    "math.partial_derivatives"
+   ],
+   "keywords": [
+    "chain rule"
+   ],
+   "remedial_bridge_summary": "Chain rule: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "math.chain_rule.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Chain rule?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "math.chain_rule.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Chain rule: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "math.gradient",
+   "tier": 1,
+   "title": "Gradient of a scalar function",
+   "prerequisites": [
+    "math.partial_derivatives"
+   ],
+   "keywords": [
+    "gradient vector",
+    "nabla"
+   ],
+   "remedial_bridge_summary": "Gradient of a scalar function: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "math.gradient.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Gradient of a scalar function?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "math.gradient.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Gradient of a scalar function: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "math.jacobian",
+   "tier": 1,
+   "title": "Jacobian matrix",
+   "prerequisites": [
+    "math.gradient",
+    "math.chain_rule"
+   ],
+   "keywords": [
+    "jacobian",
+    "jacobian matrix",
+    "matrix of partial derivatives"
+   ],
+   "remedial_bridge_summary": "For f: ℝⁿ → ℝᵐ the Jacobian J ∈ ℝᵐˣⁿ collects every partial derivative, Jᵢⱼ = ∂fᵢ/∂xⱼ. It is the best linear map near x: f(x + v) ≈ f(x) + J·v. Forward mode computes J·v (a column combination); reverse mode computes uᵀ·J (a row combination). A scalar loss has m = 1, so one reverse pass yields the whole gradient.",
+   "remedial_resources": [
+    {
+     "title": "The Jacobian matrix",
+     "url": "https://www.youtube.com/watch?v=bohL918kXQk",
+     "kind": "video"
+    }
+   ],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "math.jacobian.RQ1",
+     "type": "mcq",
+     "prompt": "For f: ℝ³ → ℝ², what is the shape of the Jacobian?",
+     "choices": [
+      "3 × 2",
+      "2 × 3",
+      "3 × 3",
+      "2 × 2"
+     ],
+     "answer_index": 1,
+     "explanation": "Rows index outputs (m = 2), columns index inputs (n = 3)."
+    },
+    {
+     "quiz_id": "math.jacobian.RQ2",
+     "type": "mcq",
+     "prompt": "f([x, y]) = [x·y, x + y]. What is J at [2, 3]?",
+     "choices": [
+      "[[2, 3], [1, 1]]",
+      "[[3, 2], [1, 1]]",
+      "[[1, 1], [3, 2]]",
+      "[[6, 5], [1, 1]]"
+     ],
+     "answer_index": 1,
+     "explanation": "∂(xy)/∂x = y = 3, ∂(xy)/∂y = x = 2; the second row is [1, 1]."
+    }
+   ]
+  },
+  {
+   "concept_id": "math.softmax_logsumexp",
+   "tier": 1,
+   "title": "Softmax & log-sum-exp numerical stability",
+   "prerequisites": [],
+   "keywords": [
+    "softmax",
+    "logsumexp",
+    "log-sum-exp"
+   ],
+   "remedial_bridge_summary": "Softmax & log-sum-exp numerical stability: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "math.softmax_logsumexp.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Softmax & log-sum-exp numerical stability?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "math.softmax_logsumexp.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Softmax & log-sum-exp numerical stability: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "autodiff.computational_graph",
+   "tier": 2,
+   "title": "Computational graphs & backprop as chain rule",
+   "prerequisites": [
+    "math.chain_rule"
+   ],
+   "keywords": [
+    "computational graph",
+    "backprop",
+    "backpropagation"
+   ],
+   "remedial_bridge_summary": "Computational graphs & backprop as chain rule: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "autodiff.computational_graph.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Computational graphs & backprop as chain rule?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "autodiff.computational_graph.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Computational graphs & backprop as chain rule: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "autodiff.jvp_forward_mode",
+   "tier": 2,
+   "title": "Forward mode: JVP (push tangents, J·v)",
+   "prerequisites": [
+    "math.jacobian",
+    "autodiff.computational_graph"
+   ],
+   "keywords": [
+    "jvp",
+    "forward mode",
+    "jacobian-vector product",
+    "jax.jvp"
+   ],
+   "remedial_bridge_summary": "Forward mode: JVP (push tangents, J·v): a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "autodiff.jvp_forward_mode.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Forward mode: JVP (push tangents, J·v)?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "autodiff.jvp_forward_mode.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Forward mode: JVP (push tangents, J·v): pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "autodiff.vjp_reverse_mode",
+   "tier": 2,
+   "title": "Reverse mode: VJP (pull cotangents, vᵀ·J)",
+   "prerequisites": [
+    "math.jacobian",
+    "autodiff.computational_graph"
+   ],
+   "keywords": [
+    "vjp",
+    "reverse mode",
+    "vector-jacobian product",
+    "jax.vjp",
+    "cotangent"
+   ],
+   "remedial_bridge_summary": "Reverse mode: VJP (pull cotangents, vᵀ·J): a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "autodiff.vjp_reverse_mode.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Reverse mode: VJP (pull cotangents, vᵀ·J)?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "autodiff.vjp_reverse_mode.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Reverse mode: VJP (pull cotangents, vᵀ·J): pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "jax.tracing_jit",
+   "tier": 2,
+   "title": "Tracing, jaxpr & jit compilation to XLA",
+   "prerequisites": [],
+   "keywords": [
+    "jit",
+    "jaxpr",
+    "tracing",
+    "jax.jit"
+   ],
+   "remedial_bridge_summary": "Tracing, jaxpr & jit compilation to XLA: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "jax.tracing_jit.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Tracing, jaxpr & jit compilation to XLA?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "jax.tracing_jit.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Tracing, jaxpr & jit compilation to XLA: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "jax.grad",
+   "tier": 2,
+   "title": "jax.grad / value_and_grad & composing transforms",
+   "prerequisites": [
+    "autodiff.vjp_reverse_mode",
+    "jax.tracing_jit"
+   ],
+   "keywords": [
+    "jax.grad",
+    "value_and_grad"
+   ],
+   "remedial_bridge_summary": "jax.grad / value_and_grad & composing transforms: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "jax.grad.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes jax.grad / value_and_grad & composing transforms?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "jax.grad.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for jax.grad / value_and_grad & composing transforms: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "tfm.bpe_tokenization",
+   "tier": 3,
+   "title": "Byte-pair encoding tokenization",
+   "prerequisites": [],
+   "keywords": [
+    "bpe",
+    "byte pair encoding",
+    "tokenizer",
+    "tokenization"
+   ],
+   "remedial_bridge_summary": "Byte-pair encoding tokenization: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "tfm.bpe_tokenization.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Byte-pair encoding tokenization?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "tfm.bpe_tokenization.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Byte-pair encoding tokenization: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "tfm.self_attention",
+   "tier": 3,
+   "title": "Causal multi-head self-attention",
+   "prerequisites": [
+    "math.softmax_logsumexp"
+   ],
+   "keywords": [
+    "self-attention",
+    "attention heads",
+    "multi-head attention"
+   ],
+   "remedial_bridge_summary": "Causal multi-head self-attention: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "tfm.self_attention.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Causal multi-head self-attention?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "tfm.self_attention.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Causal multi-head self-attention: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "train.flop_memory_arithmetic",
+   "tier": 3,
+   "title": "Parameter, FLOP & memory arithmetic (6ND, 16 bytes/param)",
+   "prerequisites": [],
+   "keywords": [
+    "flops",
+    "6nd",
+    "bytes per parameter"
+   ],
+   "remedial_bridge_summary": "Parameter, FLOP & memory arithmetic (6ND, 16 bytes/param): a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "train.flop_memory_arithmetic.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Parameter, FLOP & memory arithmetic (6ND, 16 bytes/param)?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "train.flop_memory_arithmetic.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Parameter, FLOP & memory arithmetic (6ND, 16 bytes/param): pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "sys.roofline_model",
+   "tier": 4,
+   "title": "Roofline model & arithmetic intensity",
+   "prerequisites": [
+    "train.flop_memory_arithmetic"
+   ],
+   "keywords": [
+    "roofline",
+    "arithmetic intensity",
+    "ridge point"
+   ],
+   "remedial_bridge_summary": "Roofline model & arithmetic intensity: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "sys.roofline_model.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Roofline model & arithmetic intensity?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "sys.roofline_model.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Roofline model & arithmetic intensity: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "sys.flash_attention",
+   "tier": 4,
+   "title": "FlashAttention: tiled, IO-aware exact attention",
+   "prerequisites": [
+    "tfm.self_attention",
+    "sys.roofline_model",
+    "autodiff.vjp_reverse_mode"
+   ],
+   "keywords": [
+    "flashattention",
+    "flash attention"
+   ],
+   "remedial_bridge_summary": "FlashAttention: tiled, IO-aware exact attention: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "sys.flash_attention.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes FlashAttention: tiled, IO-aware exact attention?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "sys.flash_attention.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for FlashAttention: tiled, IO-aware exact attention: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  },
+  {
+   "concept_id": "post.dpo",
+   "tier": 5,
+   "title": "Direct preference optimization",
+   "prerequisites": [],
+   "keywords": [
+    "dpo",
+    "direct preference optimization"
+   ],
+   "remedial_bridge_summary": "Direct preference optimization: a short self-contained refresher used by the fixture course.",
+   "remedial_resources": [],
+   "remedial_pop_questions": [
+    {
+     "quiz_id": "post.dpo.RQ1",
+     "type": "mcq",
+     "prompt": "Which statement best describes Direct preference optimization?",
+     "choices": [
+      "The correct description",
+      "A wrong one",
+      "Another wrong one",
+      "Unrelated"
+     ],
+     "answer_index": 0,
+     "explanation": "The first option is the definition."
+    },
+    {
+     "quiz_id": "post.dpo.RQ2",
+     "type": "mcq",
+     "prompt": "Applied check for Direct preference optimization: pick the right value.",
+     "choices": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "Worked example gives 3."
+    }
+   ]
+  }
+ ]
+}

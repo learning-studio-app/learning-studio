@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "overlays/LXX.overlay.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "lecture_id": {
+      "type": "string",
+      "pattern": "^L(0[1-9]|1[0-9]|2[0-4])$"
+    },
+    "base_version": {
+      "type": "string"
+    },
+    "base_sha256": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "updated_at": {
+      "type": "string"
+    },
+    "time_budget": {
+      "type": "object",
+      "properties": {
+        "base_min": {
+          "type": "integer"
+        },
+        "added_min": {
+          "type": "integer"
+        },
+        "cap_min": {
+          "type": "integer"
+        },
+        "overflow_op_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "added_min",
+        "base_min",
+        "cap_min",
+        "overflow_op_ids"
+      ],
+      "additionalProperties": true
+    },
+    "ops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "op_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "object",
+            "properties": {
+              "gap_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "question_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source_lecture_id": {
+                "type": "string",
+                "pattern": "^(?:L(0[1-9]|1[0-9]|2[0-4])|SUP-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{8})$"
+              },
+              "concept_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z]+\\.[a-z0-9_]+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "tangent",
+                  "stretch",
+                  "on_level",
+                  "minor",
+                  "moderate",
+                  "severe"
+                ]
+              }
+            },
+            "required": [
+              "concept_id",
+              "gap_id",
+              "question_id",
+              "severity",
+              "source_lecture_id"
+            ],
+            "additionalProperties": true
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "insert_bridge_card",
+              "insert_pop_question",
+              "insert_resource",
+              "add_warmup_review",
+              "add_prereq_gate",
+              "annotate_segment",
+              "insert_stretch_card",
+              "suggest_skip"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "segment_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "position": {
+                "type": "string",
+                "enum": [
+                  "before",
+                  "after",
+                  "start",
+                  "end"
+                ]
+              }
+            },
+            "required": [
+              "position",
+              "segment_id"
+            ],
+            "additionalProperties": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "completed",
+              "dismissed",
+              "orphaned",
+              "overflow"
+            ]
+          },
+          "est_min": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "payload": {
+            "type": "object"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "anchor",
+          "created_at",
+          "est_min",
+          "op_id",
+          "origin",
+          "payload",
+          "seq",
+          "status",
+          "type"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "base_sha256",
+    "base_version",
+    "lecture_id",
+    "ops",
+    "revision",
+    "schema_version",
+    "time_budget",
+    "updated_at"
+  ],
+  "additionalProperties": true
+}

@@ -1,0 +1,823 @@
+openapi: 3.1.0
+info:
+  title: Learning Studio Local API
+  version: 1.0.0
+  description: >
+    HTTP API for Learning Studio (courses, adaptive contrast gap engine,
+    Git-native learner repository, parent course catalog, settings, and course
+    authoring/evolution). All data endpoints use POST authenticated with the
+    `X-Sidecar-Token` header emitted at server startup.
+  license:
+    name: Apache-2.0
+servers:
+  - url: http://127.0.0.1:4173
+    description: Local loopback Learning Studio instance (start with `node engine/main.mjs --standalone --port=4173`)
+security:
+  - SidecarToken: []
+components:
+  securitySchemes:
+    SidecarToken:
+      type: apiKey
+      in: header
+      name: X-Sidecar-Token
+      description: Ephemeral hex token printed by the local Learning Studio server at startup.
+  schemas:
+    EmptyRequest:
+      type: object
+      additionalProperties: false
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        detail:
+          type: string
+    Pin:
+      type: object
+      properties:
+        segment_id:
+          type: [string, 'null']
+        media_id:
+          type: [string, 'null']
+        resource_id:
+          type: [string, 'null']
+        media_time_s:
+          type: [number, 'null']
+          minimum: 0
+        time_kind:
+          type: string
+          enum: [playhead, chapter, manual]
+        tab:
+          type: string
+          enum: [player, reading, papers, lab, quiz, bridges, gaps, roadmap]
+        item_id:
+          type: [string, 'null']
+        excerpt:
+          type: [string, 'null']
+          maxLength: 600
+    BookInput:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+        authors:
+          type: string
+        source:
+          type: string
+        chapters:
+          type: string
+    AgentOption:
+      type: object
+      required: [id, label]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+    Settings:
+      type: object
+      properties:
+        authoring:
+          type: object
+          properties:
+            parallel_workers:
+              type: integer
+              minimum: 1
+              maximum: 8
+              default: 3
+            default_agent:
+              type: string
+            auto_commit:
+              type: boolean
+        ask:
+          type: object
+          properties:
+            default_agent:
+              type: string
+            agents:
+              type: array
+              maxItems: 12
+              items:
+                $ref: '#/components/schemas/AgentOption'
+        git:
+          type: object
+          properties:
+            default_fork_remote:
+              type: string
+    JsonObject:
+      type: object
+      additionalProperties: true
+paths:
+  /api/course:
+    post:
+      operationId: getCourse
+      summary: Get active course metadata, roadmap, concept graph, and learner state.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyRequest'
+      responses:
+        '200':
+          description: Active course summary and learner state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/lecture:
+    post:
+      operationId: getLecture
+      summary: Fetch a base or supplemental lecture without unattempted quiz answer keys.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lecture_id]
+              properties:
+                lecture_id:
+                  type: string
+                  description: Base lecture ID (e.g. `L01`) or supplemental lesson ID (`SUP-...`).
+      responses:
+        '200':
+          description: Lecture, overlay, composed timeline, and progress.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/ask:
+    post:
+      operationId: recordQuestion
+      summary: Record a context-pinned question, run the contrast gap engine, and commit to Git.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, lecture_id, question_text, pin]
+              properties:
+                request_id:
+                  type: string
+                  format: uuid
+                lecture_id:
+                  type: string
+                question_text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                pin:
+                  $ref: '#/components/schemas/Pin'
+                series_id:
+                  type: string
+                agent:
+                  type: string
+                  maxLength: 64
+                start_new_chat:
+                  type: boolean
+      responses:
+        '200':
+          description: Question record, local contrast analysis, and `LEARNING_STUDIO_ASK_V1` prompt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/quiz/submit:
+    post:
+      operationId: submitQuizAnswer
+      summary: Submit a quiz attempt and update mastery evidence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attempt_id, lecture_id, quiz_id]
+              properties:
+                attempt_id:
+                  type: string
+                  format: uuid
+                lecture_id:
+                  type: string
+                quiz_id:
+                  type: string
+                op_id:
+                  type: [string, 'null']
+                answer_index:
+                  type: integer
+                answer:
+                  type: number
+                series_id:
+                  type: string
+                content_rev:
+                  type: integer
+      responses:
+        '200':
+          description: Grading result and updated learner version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/exercise/update:
+    post:
+      operationId: updateExerciseStatus
+      summary: Self-report progress status for a lecture exercise.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lecture_id, exercise_id, status]
+              properties:
+                lecture_id:
+                  type: string
+                exercise_id:
+                  type: string
+                status:
+                  type: string
+                  enum: [not_started, in_progress, self_reported_done]
+                series_id:
+                  type: string
+      responses:
+        '200':
+          description: Updated exercise status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/progress/update:
+    post:
+      operationId: updateProgress
+      summary: Move the learner's current lecture/segment cursor or mark a segment done.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lecture_id]
+              properties:
+                lecture_id:
+                  type: string
+                segment_id:
+                  type: [string, 'null']
+                media_id:
+                  type: [string, 'null']
+                media_time_s:
+                  type: [number, 'null']
+                done:
+                  type: boolean
+                series_id:
+                  type: string
+      responses:
+        '200':
+          description: Updated cursor and completed segments.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/gaps:
+    post:
+      operationId: getGaps
+      summary: Retrieve gap journal, audit rows, active overlays, and supplemental lessons.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lecture_id:
+                  type: [string, 'null']
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 500
+      responses:
+        '200':
+          description: Gap audit and overlay state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/overlay/mutate:
+    post:
+      operationId: mutateOverlay
+      summary: Import a tutor remediation proposal or dismiss/restore/complete an overlay op or supplemental lesson.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [import, dismiss, restore, complete]
+                proposal:
+                  $ref: '#/components/schemas/JsonObject'
+                lecture_id:
+                  type: string
+                op_id:
+                  type: string
+                lesson_id:
+                  type: string
+                expected_version:
+                  type: integer
+                series_id:
+                  type: string
+      responses:
+        '200':
+          description: Mutation outcome and updated state version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/state/version:
+    post:
+      operationId: getStateVersion
+      summary: Reconcile inbox and return monotonic learner state version and optional recent changes.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                since:
+                  type: integer
+      responses:
+        '200':
+          description: Current version and optional changes list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/repo/status:
+    post:
+      operationId: getRepoStatus
+      summary: Inspect private learner Git repository status and mounted course submodules.
+      responses:
+        '200':
+          description: Repository status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/repo/series/add:
+    post:
+      operationId: addCourseSeries
+      summary: Mount a validated course repository as a Git submodule.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id, git_url]
+              properties:
+                series_id:
+                  type: string
+                git_url:
+                  type: string
+                  format: uri
+      responses:
+        '200':
+          description: Updated repository status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/repo/series/select:
+    post:
+      operationId: selectCourseSeries
+      summary: Switch the active course series.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+      responses:
+        '200':
+          description: Updated repository status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/repo/series/update:
+    post:
+      operationId: updateCourseSeries
+      summary: Pull and validate the latest commit of a mounted course submodule.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+      responses:
+        '200':
+          description: Updated repository status and update summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/repo/remote:
+    post:
+      operationId: setLearnerRepoRemote
+      summary: Configure the private backup `origin` remote URL (HTTPS only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remote_url]
+              properties:
+                remote_url:
+                  type: [string, 'null']
+                replace:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated repository status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/repo/sync:
+    post:
+      operationId: syncLearnerRepo
+      summary: Pull (fast-forward only) and optionally push the private learner repository.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [push]
+              properties:
+                push:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated repository status and sync result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/catalog:
+    post:
+      operationId: getCatalog
+      summary: List courses in the parent catalog (bundled snapshot or remote HTTPS catalog).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh:
+                  type: boolean
+      responses:
+        '200':
+          description: Catalog response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/catalog/source:
+    post:
+      operationId: setCatalogSource
+      summary: Set or clear the remote HTTPS `catalog.json` URL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [catalog_url]
+              properties:
+                catalog_url:
+                  type: [string, 'null']
+      responses:
+        '200':
+          description: Updated catalog response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/concept-graph:
+    post:
+      operationId: getConceptGraph
+      summary: Get the concept graph for an installed or preview course series.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+      responses:
+        '200':
+          description: Concept graph nodes, edges, stats, and optional authoring draft.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/catalog/graph:
+    post:
+      operationId: getCatalogConceptGraph
+      summary: Alias of /api/concept-graph returning concept graph and optional authoring draft.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+      responses:
+        '200':
+          description: Concept graph nodes, edges, stats, and optional authoring draft.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/settings/get:
+    post:
+      operationId: getSettings
+      summary: Read Learning Studio user settings (`settings.json`).
+      responses:
+        '200':
+          description: Current validated settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  settings:
+                    $ref: '#/components/schemas/Settings'
+  /api/settings/update:
+    post:
+      operationId: updateSettings
+      summary: Validate and atomically save Learning Studio settings (`settings.json`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [settings]
+              properties:
+                settings:
+                  $ref: '#/components/schemas/Settings'
+      responses:
+        '200':
+          description: Saved settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  settings:
+                    $ref: '#/components/schemas/Settings'
+  /api/author/list:
+    post:
+      operationId: listCourseDrafts
+      summary: List locally authored or evolved course Git repositories.
+      responses:
+        '200':
+          description: Draft course list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  drafts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/JsonObject'
+  /api/author/create:
+    post:
+      operationId: createCourseDraft
+      summary: Initialize a new local Git course repository with `authoring/draft.json`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, title, learning_objective]
+              properties:
+                slug:
+                  type: string
+                  pattern: '^[a-z0-9][a-z0-9-]{1,48}$'
+                title:
+                  type: string
+                learning_objective:
+                  type: string
+                topics:
+                  type: array
+                  items:
+                    type: string
+                seed_urls:
+                  type: array
+                  items:
+                    type: string
+                books:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/BookInput'
+                parallel_workers:
+                  type: integer
+                  minimum: 1
+                  maximum: 8
+                remote_url:
+                  type: [string, 'null']
+                agent:
+                  type: string
+      responses:
+        '200':
+          description: Created draft metadata and `LEARNING_STUDIO_AUTHOR_V1` prompt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/author/comment:
+    post:
+      operationId: addGraphComment
+      summary: Record concept-graph review feedback and optional extra URLs/books.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id, comment]
+              properties:
+                series_id:
+                  type: string
+                concept_id:
+                  type: [string, 'null']
+                comment:
+                  type: string
+                additional_urls:
+                  type: array
+                  items:
+                    type: string
+                books:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/BookInput'
+                agent:
+                  type: string
+      responses:
+        '200':
+          description: Updated draft and `LEARNING_STUDIO_GRAPH_REVIEW_V1` prompt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/author/approve:
+    post:
+      operationId: approveConceptGraph
+      summary: Approve a draft concept graph and obtain the parallel swarm build plan.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+                parallel_workers:
+                  type: integer
+                  minimum: 1
+                  maximum: 8
+                agent:
+                  type: string
+      responses:
+        '200':
+          description: Approved draft and `LEARNING_STUDIO_BUILD_SWARM_V1` prompt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/author/evolve:
+    post:
+      operationId: evolveCourse
+      summary: Create a local contribution branch on an existing course repository.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id, request]
+              properties:
+                series_id:
+                  type: string
+                request:
+                  type: string
+                topics:
+                  type: array
+                  items:
+                    type: string
+                books:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/BookInput'
+                target_lectures:
+                  type: array
+                  items:
+                    type: string
+                fork_url:
+                  type: [string, 'null']
+                agent:
+                  type: string
+      responses:
+        '200':
+          description: Evolution draft, branch name, and `LEARNING_STUDIO_EVOLVE_V1` prompt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/author/remotes:
+    post:
+      operationId: configureCourseRemotes
+      summary: Configure HTTPS `origin` and `upstream` remotes on an authored course repo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+                origin_url:
+                  type: [string, 'null']
+                upstream_url:
+                  type: [string, 'null']
+      responses:
+        '200':
+          description: Updated draft and remotes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'
+  /api/author/push:
+    post:
+      operationId: pushCourseBranch
+      summary: Push an authored or evolved course branch to a validated HTTPS remote.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+                remote:
+                  type: string
+                  default: origin
+                branch:
+                  type: string
+      responses:
+        '200':
+          description: Push confirmation and optional PR/compare URL hint.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonObject'

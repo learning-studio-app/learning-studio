@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-view="studio">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Learning Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <!-- Host bridge (window.sidecar, theme tokens). Must load before the app. -->
+  <script src="/preload.js"></script>
+</head>
+<body>
+  <!-- preload.js resets body spacing, so all layout lives on this wrapper. -->
+  <div id="app" class="app" data-layout="lecture" data-state="loading">
+    <a class="skip-link" id="skip-link" href="#workspace">Skip to the lesson</a>
+
+    <header class="topbar" role="banner">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <path d="M4 7.5C8 6 12 6.3 16 9c4-2.7 8-3 12-1.5V24c-4-1.3-8-1-12 1.8C12 23 8 22.7 4 24z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M16 9v16.8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="9.5" cy="13" r="1.6" fill="currentColor"/><circle cx="22.5" cy="13" r="1.6" fill="currentColor"/>
+          <path d="M9.5 13c4 5 9 5 13 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <div class="brand-text">
+          <span class="eyebrow" id="course-title">Learning Studio</span>
+          <button type="button" class="lecture-switch" id="lecture-switch" aria-haspopup="dialog">
+            <span id="lecture-label">Loading…</span>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <nav class="layouts" role="tablist" aria-label="Sections" id="layout-tabs">
+        <button type="button" role="tab" data-layout="lecture" id="tab-lecture" aria-controls="lesson" aria-selected="true">Lecture</button>
+        <button type="button" role="tab" data-layout="gaps" id="tab-gaps" aria-controls="gaps" aria-selected="false" tabindex="-1">Gaps &amp; Roadmap</button>
+        <button type="button" role="tab" data-layout="papers" id="tab-papers" aria-controls="papers" aria-selected="false" tabindex="-1">Papers</button>
+        <button type="button" role="tab" data-layout="explore" id="tab-explore" aria-controls="explore" aria-selected="false" tabindex="-1">Explore</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span class="chip chip-quiet" id="preview-chip" hidden>Preview</span>
+        <span class="chip" id="pace-chip" hidden></span>
+        <!-- Shown only when a tutor conversation already exists and the host can open it beside the Studio. -->
+        <button type="button" class="btn btn-ghost" id="tutor-chat-button" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          <span>Open tutor chat</span>
+        </button>
+        <button type="button" class="btn btn-ghost" id="notes-btn" data-fk="notes-button" aria-haspopup="dialog" title="Study notes — human notes and agent-directed drafts">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM5.5 5.5h5M5.5 8.5h5M5.5 11h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Notes</span>
+        </button>
+        <button type="button" class="btn btn-ghost" id="open-companion" data-fk="open-companion" title="Open Study Companion alongside the lesson">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 3v10" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+          <span>Companion</span>
+        </button>
+        <button type="button" class="btn btn-ghost" id="settings-btn" data-fk="repo-button" aria-haspopup="dialog" title="Settings — Courses &amp; data, sync, agents, drafts, and prompts">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span>Settings</span>
+          <span class="dot" id="repo-dot" hidden></span>
+        </button>
+      </div>
+    </header>
+
+    <div class="banner" id="banner" role="alert" hidden></div>
+
+    <main class="grid" id="grid">
+      <section class="lesson" id="lesson" role="tabpanel" aria-labelledby="tab-lecture" data-outline="open" data-drawer="closed" data-focus="off">
+        <aside class="outline" id="outline" aria-label="Lecture outline"></aside>
+        <div class="outline-resizer" id="outline-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the outline" aria-valuemin="220" aria-valuemax="460" aria-valuenow="300" tabindex="0"></div>
+        <button type="button" class="outline-scrim" id="outline-scrim" aria-label="Close outline" tabindex="-1"></button>
+        <div class="lesson-scroll" id="workspace" tabindex="-1"></div>
+      </section>
+      <section class="gaps" id="gaps" role="tabpanel" aria-labelledby="tab-gaps" tabindex="-1" hidden></section>
+      <section class="papers" id="papers" role="tabpanel" aria-labelledby="tab-papers" tabindex="-1" hidden></section>
+      <section class="explore" id="explore" role="tabpanel" aria-labelledby="tab-explore" tabindex="-1" hidden></section>
+      <section class="companion" id="companion" aria-label="Study companion" tabindex="-1"></section>
+    </main>
+
+    <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+    <dialog class="sheet" id="lecture-dialog" aria-labelledby="lecture-dialog-title"></dialog>
+    <dialog class="drawer drawer-settings" id="repo-dialog" aria-labelledby="repo-dialog-title"></dialog>
+    <dialog class="drawer drawer-notes" id="notes-dialog" aria-labelledby="notes-dialog-title"></dialog>
+    <dialog class="drawer" id="materials-dialog" aria-labelledby="materials-dialog-title"></dialog>
+    <dialog class="sheet sheet-narrow" id="import-dialog" aria-labelledby="import-dialog-title"></dialog>
+    <dialog class="sheet" id="create-course-dialog" aria-labelledby="create-course-title"></dialog>
+    <dialog class="sheet" id="evolve-course-dialog" aria-labelledby="evolve-course-title"></dialog>
+    <dialog class="lightbox" id="lightbox" aria-label="Diagram"></dialog>
+    <dialog class="sheet" id="detail-dialog" aria-labelledby="detail-dialog-title"></dialog>
+  </div>
+  <noscript>Learning Studio needs JavaScript to run inside the host pane.</noscript>
+  <script src="/app.js" defer></script>
+</body>
+</html>

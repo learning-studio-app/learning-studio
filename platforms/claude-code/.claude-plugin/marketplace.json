@@ -1,0 +1,20 @@
+{
+  "name": "learning-studio-marketplace",
+  "owner": {
+    "name": "Learning Studio Contributors"
+  },
+  "metadata": {
+    "description": "Official marketplace entry for the Learning Studio plugin.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "learning-studio",
+      "source": "./",
+      "description": "Git-native adaptive learning studio with interactive web UI, contrast gap engine, parallel course authoring, book-to-course workflows, and fork/PR course evolution.",
+      "version": "1.0.0",
+      "category": "learning",
+      "tags": ["learning", "tutor", "courses", "mcp", "git", "jax", "llm"]
+    }
+  ]
+}

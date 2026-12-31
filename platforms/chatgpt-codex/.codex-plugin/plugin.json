@@ -1,0 +1,7 @@
+{
+  "name": "learning-studio",
+  "version": "1.0.0",
+  "description": "Git-native adaptive learning studio with interactive web UI, contrast gap engine, parallel course authoring, book-to-course workflows, and fork/PR course evolution.",
+  "skills": "./skills",
+  "mcpServers": "./.mcp.json"
+}

@@ -1,0 +1,44 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Learning Studio",
+  "description": "Adaptive courses, paper reader, study notes, and spaced repetition",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Learning Studio",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR",
+        "title": "Learning Studio"
+      },
+      {
+        "path": "/companion",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Study Companion",
+        "show_in_toolbar": true,
+        "hide_floating_composer": true
+      }
+    ]
+  },
+  "sandbox": {
+    "allowed_http_hosts": ["export.arxiv.org", "arxiv.org", "raw.githubusercontent.com", "github.com"]
+  },
+  "agent_permissions": {
+    "allows_user_interactions": true,
+    "workspace_uris": [
+      "file://${PLUGIN_DATA}/learner_repo/inbox",
+      "file://${PLUGIN_DATA}/authored_courses",
+      "file://${PLUGIN_DATA}/settings.json"
+    ],
+    "access_grants": [
+      "read_file(${PLUGIN_DATA}/learner_repo/inbox)",
+      "write_file(${PLUGIN_DATA}/learner_repo/inbox)",
+      "read_file(${PLUGIN_DATA}/authored_courses)",
+      "write_file(${PLUGIN_DATA}/authored_courses)",
+      "read_file(${PLUGIN_DATA}/settings.json)",
+      "write_file(${PLUGIN_DATA}/settings.json)"
+    ]
+  }
+}

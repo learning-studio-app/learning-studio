@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "platform": "antigravity",
+  "name": "learning-studio",
+  "version": "1.0.0",
+  "plugin_root": "../../plugin",
+  "plugin_manifest": "../../plugin/plugin.json",
+  "sidecar_manifest": "../../plugin/sidecars/learning_studio/sidecar.json",
+  "mcp_server": "../../core/mcp/server.mjs",
+  "rules": ["../../plugin/rules/AGENTS.md"],
+  "skills_dir": "../../plugin/skills",
+  "skills": [
+    "learning-tutor",
+    "course-author",
+    "course-evolve",
+    "book-to-course",
+    "paper-reader",
+    "study-notes"
+  ],
+  "build_command": "bash scripts/build_platforms.sh --target antigravity --out /tmp/learning-studio-dist",
+  "portable_packager": "../../plugin/package_portable.sh",
+  "installer": "../../plugin/install.sh"
+}

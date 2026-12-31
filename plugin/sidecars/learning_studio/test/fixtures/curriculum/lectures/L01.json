@@ -1,0 +1,373 @@
+{
+ "schema_version": 1,
+ "lecture_id": "L01",
+ "version": 1,
+ "title": "JAX execution model, autodiff, BPE & FLOP arithmetic",
+ "subtitle": "Fixture lecture",
+ "summary": "A compact fixture lecture.",
+ "phase_id": "P1",
+ "expected_tier": 2,
+ "duration_min": 120,
+ "objectives": [
+  {
+   "objective_id": "L01.O1",
+   "text": "Explain the JAX execution model: purity, tracing, jit."
+  },
+  {
+   "objective_id": "L01.O2",
+   "text": "Relate the Jacobian to JVP (forward) and VJP (reverse); grad is one VJP."
+  },
+  {
+   "objective_id": "L01.O3",
+   "text": "Train and apply byte-level BPE."
+  },
+  {
+   "objective_id": "L01.O4",
+   "text": "Do parameter, FLOP and memory arithmetic and place a workload on the roofline."
+  }
+ ],
+ "teaches": [
+  "jax.tracing_jit",
+  "autodiff.jvp_forward_mode",
+  "autodiff.vjp_reverse_mode",
+  "jax.grad",
+  "tfm.bpe_tokenization",
+  "train.flop_memory_arithmetic"
+ ],
+ "reviews": [
+  "math.jacobian"
+ ],
+ "assumes": [
+  "math.chain_rule",
+  "math.gradient",
+  "math.jacobian"
+ ],
+ "previews": [
+  "sys.roofline_model"
+ ],
+ "segments": [
+  {
+   "segment_id": "L01.S01",
+   "title": "Why JAX: pure functions and tracing",
+   "kind": "video",
+   "start_min": 0,
+   "duration_min": 15,
+   "tier": 2,
+   "objective_ids": [
+    "L01.O1"
+   ],
+   "concept_ids": [
+    "jax.tracing_jit"
+   ],
+   "content": {
+    "media_id": "L01.M1",
+    "start_s": 0,
+    "notes_md": "Watch the first 15 minutes."
+   },
+   "tutor_context": "Lecture video on JAX purity and tracing."
+  },
+  {
+   "segment_id": "L01.S02",
+   "title": "Tracing in three steps",
+   "kind": "reading",
+   "start_min": 15,
+   "duration_min": 10,
+   "tier": 2,
+   "objective_ids": [
+    "L01.O1"
+   ],
+   "concept_ids": [
+    "jax.tracing_jit"
+   ],
+   "content": {
+    "body_md": "# Tracing\n\nA **pure** function is traced once per input shape.\n\n- Python runs at trace time\n- `jaxpr` is the result\n\n```python\nimport jax\nprint(jax.make_jaxpr(lambda x: x * 2)(1.0))\n```"
+   },
+   "tutor_context": ""
+  },
+  {
+   "segment_id": "L01.S03",
+   "title": "JVP vs VJP on the Jacobian",
+   "kind": "manim",
+   "start_min": 25,
+   "duration_min": 12,
+   "tier": 2,
+   "objective_ids": [
+    "L01.O2"
+   ],
+   "concept_ids": [
+    "autodiff.jvp_forward_mode",
+    "autodiff.vjp_reverse_mode"
+   ],
+   "content": {
+    "media_id": "L01.M2",
+    "notes_md": "Columns vs rows."
+   },
+   "tutor_context": "Animation: forward mode pushes tangents, reverse mode pulls cotangents."
+  },
+  {
+   "segment_id": "L01.S04",
+   "title": "The JAX execution pipeline",
+   "kind": "diagram",
+   "start_min": 37,
+   "duration_min": 5,
+   "tier": 2,
+   "objective_ids": [
+    "L01.O1"
+   ],
+   "concept_ids": [
+    "jax.tracing_jit"
+   ],
+   "content": {
+    "media_id": "L01.M3"
+   },
+   "tutor_context": ""
+  },
+  {
+   "segment_id": "L01.S05",
+   "title": "Autodiff survey excerpt",
+   "kind": "paper",
+   "start_min": 42,
+   "duration_min": 8,
+   "tier": 2,
+   "objective_ids": [
+    "L01.O2"
+   ],
+   "concept_ids": [
+    "autodiff.vjp_reverse_mode"
+   ],
+   "content": {
+    "resource_id": "R.baydin_autodiff_survey",
+    "excerpt_md": "Reverse mode computes gradients of scalar functions at a small constant multiple of the cost of the function.",
+    "attribution": "Baydin et al., 2018 (paraphrase)"
+   },
+   "tutor_context": ""
+  },
+  {
+   "segment_id": "L01.S06",
+   "title": "Lab 1.2: Jacobian products",
+   "kind": "exercise",
+   "start_min": 50,
+   "duration_min": 25,
+   "tier": 2,
+   "objective_ids": [
+    "L01.O2"
+   ],
+   "concept_ids": [
+    "autodiff.vjp_reverse_mode"
+   ],
+   "content": {
+    "exercise_id": "L01.EX2"
+   },
+   "tutor_context": ""
+  },
+  {
+   "segment_id": "L01.S07",
+   "title": "Checkpoint quiz",
+   "kind": "quiz",
+   "start_min": 75,
+   "duration_min": 10,
+   "tier": 2,
+   "objective_ids": [
+    "L01.O2"
+   ],
+   "concept_ids": [
+    "autodiff.vjp_reverse_mode"
+   ],
+   "content": {
+    "quiz_ids": [
+     "L01.Q01",
+     "L01.Q02",
+     "L01.Q03"
+    ]
+   },
+   "tutor_context": ""
+  },
+  {
+   "segment_id": "L01.S08",
+   "title": "Byte-level BPE",
+   "kind": "reading",
+   "start_min": 85,
+   "duration_min": 20,
+   "tier": 3,
+   "objective_ids": [
+    "L01.O3"
+   ],
+   "concept_ids": [
+    "tfm.bpe_tokenization"
+   ],
+   "content": {
+    "body_md": "BPE merges the most frequent adjacent pair."
+   },
+   "tutor_context": ""
+  },
+  {
+   "segment_id": "L01.S09",
+   "title": "Recap and roofline preview",
+   "kind": "recap",
+   "start_min": 105,
+   "duration_min": 15,
+   "tier": 3,
+   "objective_ids": [
+    "L01.O4"
+   ],
+   "concept_ids": [
+    "train.flop_memory_arithmetic"
+   ],
+   "content": {
+    "body_md": "Count FLOPs **and** bytes."
+   },
+   "tutor_context": ""
+  }
+ ],
+ "media": [
+  {
+   "media_id": "L01.M1",
+   "kind": "youtube",
+   "title": "Stanford CS336 Lecture 1",
+   "youtube_id": "SQ3fZ1sAqXI",
+   "start_s": 0,
+   "end_s": 900,
+   "chapters": [],
+   "credit": "Stanford Online"
+  },
+  {
+   "media_id": "L01.M2",
+   "kind": "manim",
+   "title": "JVP vs VJP",
+   "file": "lecture_01/l01_jax_vjp_jvp_jacobian.mp4",
+   "duration_s": 95,
+   "transcript_md": "A function maps input nudges to output nudges.",
+   "chapters": [
+    {
+     "t_s": 0,
+     "title": "Jacobian"
+    },
+    {
+     "t_s": 40,
+     "title": "JVP"
+    },
+    {
+     "t_s": 70,
+     "title": "VJP"
+    }
+   ]
+  },
+  {
+   "media_id": "L01.M3",
+   "kind": "diagram",
+   "title": "JAX execution pipeline",
+   "file": "lecture_01/l01_jax_execution_pipeline.png",
+   "alt": "Python function to tracer to jaxpr to XLA to accelerator."
+  }
+ ],
+ "resources": [
+  {
+   "resource_id": "R.baydin_autodiff_survey",
+   "kind": "paper",
+   "title": "Automatic Differentiation in Machine Learning: a Survey",
+   "authors": "Baydin et al.",
+   "year": 2018,
+   "url": "https://arxiv.org/abs/1502.05767",
+   "snippet_md": "Forward and reverse mode compared."
+  },
+  {
+   "resource_id": "R.dl_with_jax",
+   "kind": "book",
+   "title": "Deep Learning with JAX",
+   "authors": "Grigory Sapunov",
+   "url": "https://www.oreilly.com/library/view/deep-learning-with/9781633438880/",
+   "note": "Chapters 4–5."
+  }
+ ],
+ "exercises": [
+  {
+   "exercise_id": "L01.EX1",
+   "title": "Memory budget",
+   "objective_ids": [
+    "L01.O1",
+    "L01.O4"
+   ],
+   "est_min": 15,
+   "brief_md": "Implement `memory_budget`.",
+   "functions": [
+    "count_params",
+    "memory_budget"
+   ],
+   "test_class": "BudgetTest",
+   "test_command": "LAB_STARTER=1 python -m pytest lab_test.py::BudgetTest"
+  },
+  {
+   "exercise_id": "L01.EX2",
+   "title": "Jacobian products",
+   "objective_ids": [
+    "L01.O2"
+   ],
+   "est_min": 25,
+   "brief_md": "Build J by JVP columns and VJP rows.",
+   "functions": [
+    "jacobian_by_jvp_columns",
+    "jacobian_by_vjp_rows"
+   ],
+   "test_class": "JacobianTest",
+   "test_command": "LAB_STARTER=1 python -m pytest lab_test.py::JacobianTest"
+  }
+ ],
+ "quizzes": [
+  {
+   "quiz_id": "L01.Q01",
+   "band": "baseline",
+   "type": "mcq",
+   "prompt": "For a scalar loss, how many VJPs give the full gradient?",
+   "choices": [
+    "n",
+    "m·n",
+    "1",
+    "0"
+   ],
+   "answer_index": 2,
+   "explanation": "m = 1, so one pullback with cotangent 1.",
+   "concept_ids": [
+    "autodiff.vjp_reverse_mode"
+   ],
+   "segment_id": "L01.S07"
+  },
+  {
+   "quiz_id": "L01.Q02",
+   "band": "stretch",
+   "type": "numeric",
+   "prompt": "Bytes per parameter under the lecture's accounting?",
+   "answer": 16,
+   "tolerance": 0,
+   "explanation": "2 + 2 + 4 + 4 + 4.",
+   "concept_ids": [
+    "train.flop_memory_arithmetic"
+   ],
+   "segment_id": "L01.S07"
+  },
+  {
+   "quiz_id": "L01.Q03",
+   "band": "remedial",
+   "type": "mcq",
+   "prompt": "The Jacobian of f: ℝⁿ → ℝᵐ has shape…",
+   "choices": [
+    "n × m",
+    "m × n"
+   ],
+   "answer_index": 1,
+   "explanation": "Rows are outputs.",
+   "concept_ids": [
+    "math.jacobian"
+   ],
+   "segment_id": "L01.S07",
+   "show_when": {
+    "mode": "if_any",
+    "conditions": [
+     {
+      "type": "gap_open",
+      "concept_id": "math.jacobian"
+     }
+    ]
+   }
+  }
+ ]
+}

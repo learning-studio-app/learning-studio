@@ -1,0 +1,24 @@
+{
+  "name": "learning-studio",
+  "version": "1.0.0",
+  "description": "Git-native adaptive learning studio: study courses with a deterministic contrast gap engine, author new courses from objectives or books in parallel, evolve existing courses via Git branches/PRs, and launch the interactive web UI.",
+  "author": {
+    "name": "Learning Studio Contributors"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/learning-studio-app/learning-studio",
+  "homepage": "https://github.com/learning-studio-app/learning-studio",
+  "keywords": [
+    "learning",
+    "education",
+    "tutor",
+    "course-authoring",
+    "curriculum",
+    "llm",
+    "jax",
+    "mcp"
+  ],
+  "skills": "./skills",
+  "commands": "./commands",
+  "mcpServers": "./.mcp.json"
+}
