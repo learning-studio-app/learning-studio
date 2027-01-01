@@ -474,6 +474,8 @@
     outline: 'M2.5 4h1.5M6.5 4h7M2.5 8h1.5M6.5 8h7M2.5 12h1.5M6.5 12h7',
     check: 'M3 8.5l3.2 3.2L13 4.8',
     chat: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z',
+    mic: 'M8 10a2 2 0 0 0 2-2V4.5a2 2 0 0 0-4 0V8a2 2 0 0 0 2 2zM4 7.5a4 4 0 0 0 8 0M8 11.5V14',
+    speaker: 'M2.5 6h2.5L8.5 3v10L5 10H2.5zM10.500 5.500a3.500 3.500 0 0 1 0 5M12 3.800a5.800 5.800 0 0 1 0 8.400',
     pin: 'M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.500 9.800 8 14 8 14zM8 8.200a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400z',
   });
   // Set by the standalone preview host only when it was started with --simulate-tutor.
@@ -1103,6 +1105,7 @@
     P.props = [];
     S.scroll.clear(); S.later.clear(); S.flash.clear();
     if ($('reply-text')) $('reply-text').value = '';
+    if (voice) voice.end();
     stopPlayer();
     dropBlobs();
     for (const d of [$('detail-dialog'), $('lecture-dialog'), $('materials-dialog')]) if (d.open) d.close();
@@ -1157,6 +1160,7 @@
       syncOutlineToggle();
     }
     const was = S.layout;
+    if (voice && layout !== 'lecture') voice.end();
     if (was !== layout) flushStudyTime({ force: true });
     if (was === 'papers' && layout !== 'papers' && typeof pausePdfCanvas === 'function') pausePdfCanvas();
     S.layout = layout;
@@ -1317,6 +1321,7 @@
       const d = e.data;
       if (!d || d.type !== 'ls-yt-event' || !d.info) return;
       if (typeof d.info.currentTime === 'number') { S.player.ytTime = d.info.currentTime; updateMediaTime(); }
+      if (typeof d.info.playerState === 'number') S.player.ytState = d.info.playerState;
       if (d.info.playerState === 0) offerNext();
       return;
     }
@@ -1325,6 +1330,7 @@
     if (typeof data === 'string') { try { data = JSON.parse(data); } catch { return; } }
     if (!data || data.event !== 'infoDelivery' || !data.info) return;
     if (typeof data.info.currentTime === 'number') { S.player.ytTime = data.info.currentTime; updateMediaTime(); }
+    if (typeof data.info.playerState === 'number') S.player.ytState = data.info.playerState;
     if (data.info.playerState === 0) offerNext();
   });
 
@@ -1338,7 +1344,7 @@
     const p = S.player;
     pauseMedia();
     if (p.frame) { try { p.frame.src = 'about:blank'; } catch { /* detached */ } }
-    p.video = null; p.frame = null; p.relayOrigin = null; p.ytTime = null; p.loaded = false; p.mediaId = null; p.kind = null; p.segId = null; p.token += 1;
+    p.video = null; p.frame = null; p.relayOrigin = null; p.ytTime = null; p.ytState = null; p.loaded = false; p.mediaId = null; p.kind = null; p.segId = null; p.token += 1;
   }
 
   /** Actual player position of the current step's media, never the planned lecture minutes. */
@@ -1429,6 +1435,7 @@
         p.relayOrigin = relay;
         p.loaded = true;
         add(frame, iframe);
+        if (voice) voice.check();
         updateMediaTime();
       };
       // Nothing is requested from the video host until the learner asks.
@@ -1449,7 +1456,7 @@
         video.addEventListener('timeupdate', updateMediaTime);
         video.addEventListener('loadedmetadata', updateMediaTime);
         video.addEventListener('ended', offerNext);
-        video.addEventListener('play', () => { const end = $('media-end'); if (end) end.hidden = true; });
+        video.addEventListener('play', () => { const end = $('media-end'); if (end) end.hidden = true; if (voice) voice.check(); });
         add(frame, video);
         p.video = video;
         mediaUrl(m.file).then((url) => {
@@ -1707,9 +1714,12 @@
         h('div', { class: 'stage-resizer', id: 'stage-resizer', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Resize the stage', 'aria-valuemin': '160', 'aria-valuemax': '900', 'aria-valuenow': '400', tabindex: '0', hidden: true }),
         h('div', { class: 'stage-body measure', id: 'stage-body' })),
       h('div', { class: 'teacher measure', id: 'teacher-after', hidden: true }),
+      voice ? h('div', { class: 'voice-strip measure', id: 'voice-strip', hidden: true, onclick: () => voice.interrupt() },
+        h('strong', { id: 'voice-state', role: 'status' }), h('span', { id: 'voice-text' }), h('span', { id: 'voice-actions' })) : null,
       h('form', { class: 'reply measure', id: 'reply-slot', onsubmit: sendReply },
         h('input', { type: 'text', id: 'reply-text', maxlength: '4000', autocomplete: 'off', enterkeyhint: 'send', placeholder: 'Reply or ask…', 'aria-label': 'Reply or ask', title: 'Saved to your study plan, pinned to this step.', dataset: { fk: 'reply-text' } }),
-        h('button', { type: 'submit', class: 'btn', dataset: { fk: 'reply-send' } }, 'Send')),
+        h('button', { type: 'submit', class: 'btn', dataset: { fk: 'reply-send' } }, 'Send'),
+        talkButton('talk-reply')),
       h('nav', { class: 'step-nav measure', id: 'step-nav', 'aria-label': 'Step navigation' }),
       h('div', { class: 'measure', id: 'ask-slot' }),
       h('div', { class: 'measure', id: 'ask-status' }),
@@ -2041,6 +2051,7 @@
         S.quizBusy.delete(key);
       }
       await sync({ force: true });
+      if (out && !opId && lectureId === S.lectureId) voiceGraded(quizId, out);
       if (onSubmitted && out) await onSubmitted(out);
       reopenDetail();
     };
@@ -2128,6 +2139,7 @@
       type: 'button', class: 'btn btn-primary btn-small', disabled: solved || busy || pick === null || pick === undefined || pick === '',
       onclick: submitNow,
     }, solved ? 'Answered' : res ? 'Try again' : 'Check answer');
+    card.submitNow = submitNow;
     add(card, h('div', { class: 'card-foot' }, submit,
       res && res.attempts ? h('span', { class: 'muted small' }, plural(res.attempts, 'attempt')) : null,
       h('span', { class: 'spacer' }), footer || null));
@@ -2332,6 +2344,7 @@
           logClientAction('prediction_submit', { lecture_id: S.lectureId, segment_id: seg.segment_id, label: `Predicted on ${seg.segment_id}` });
           refreshStep();
           renderOutline();
+          voiceRevealed(seg);
         },
       }, 'Commit prediction & reveal');
       const ta = h('textarea', {
@@ -2363,6 +2376,7 @@
                 savePredictionRecord(seg, { text: '', confidence: null, committed: false, skipped: true, at: new Date().toISOString() });
                 refreshStep();
                 renderOutline();
+                voiceRevealed(seg);
               },
             }, 'Skip & show'))),
         h('div', { class: 'gate-locked', id: 'prediction-locked-notice' }, 'Explanation hidden until you commit a prediction or choose Skip & show.'));
@@ -2564,8 +2578,9 @@
     for (const [el, on] of [[before, line && !line.after], [after, line && line.after]]) {
       clear(el);
       el.hidden = !on;
-      if (on) add(el, inline(line.text, h('p')), h('span', { class: 'teacher-tag' }, 'from the course'));
+      if (on) add(el, inline(line.text, h('p')), h('span', { class: 'teacher-tag' }, speakerButton(line.text, `speak-${el.id}`), 'from the course'));
     }
+    voicePage();
   }
   /** The field under the step: the same pinned ask as "Ask about this", sent at once. */
   function sendReply(e) {
@@ -2579,6 +2594,566 @@
     input.value = '';
     renderAsk();
     submitAsk();
+  }
+
+  /* pure:voice */
+  const SUPERS = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', 'ⁿ': 'n', 'ᵀ': 'T', 'ᵈ': 'd', 'ᵏ': 'k', 'ᵐ': 'm' };
+  const SUBS = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9', 'ᵢ': 'i', 'ⱼ': 'j', 'ₖ': 'k', 'ₗ': 'l', 'ₘ': 'm', 'ₙ': 'n', 'ₜ': 't' };
+  const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  const numberWord = (n) => NUMBER_WORDS[n] || n;
+  const power = (p) => (p === '2' ? 'squared' : p === '3' ? 'cubed' : p === 'T' ? 'transpose' : p === '-1' ? 'inverse' : `to the ${p.startsWith('-') ? `minus ${numberWord(p.slice(1))}` : numberWord(p)}`);
+  const SYMBOL_WORDS = { '·': 'times', '×': 'by', '≈': 'is about', '≤': 'at most', '≥': 'at least', '≠': 'is not', '→': 'to', '=': 'equals', '−': 'minus', '∇': 'gradient of', '∈': 'in', '√': 'square root of', 'Σ': 'sum of', '∑': 'sum of', '∂': 'd', 'ℝ': 'R', '‖': '', '&': 'and' };
+  const UNIT_WORDS = { KB: 'kilobytes', MB: 'megabytes', GB: 'gigabytes', TB: 'terabytes', PB: 'petabytes' };
+  const SCALE_WORDS = { M: 'mega', G: 'giga', T: 'tera', P: 'peta', E: 'exa' };
+
+  /** Unicode maths and course shorthand in running text. */
+  function spokenSymbols(text) {
+    return text
+      .replace(/\bL0?(\d+)\.S0?(\d+)\b/g, 'step $2')
+      .replace(/\bL0?(\d{1,2})\b(?!\.)/g, (m, n) => (/^L\d\d$/.test(m) ? `lesson ${n}` : m))
+      .replace(/\b([MGTPE])FLOPs?\/s\b/g, (_, s) => `${SCALE_WORDS[s]}flops per second`)
+      .replace(/\b([MGTPE])FLOPs?\b/g, (_, s) => `${SCALE_WORDS[s]}flops`)
+      .replace(/\b([KMGTP]B)\/s\b/g, (_, u) => `${UNIT_WORDS[u]} per second`)
+      .replace(/\b([KMGTP]B)\b/g, (_, u) => UNIT_WORDS[u])
+      .replace(/(\d)B\b/g, '$1 billion')
+      .replace(/(\d)M\b/g, '$1 million')
+      .replace(/\bO\(([^()]*)\)/g, 'order $1')
+      .replace(/∂\s*([A-Za-zℝ][₀-₉ᵢⱼₖₗₘₙₜ]*)\s*\/\s*∂\s*/g, 'd $1 by d ')
+      .replace(/ℝ([⁰-⁹ⁿᵐᵈᵏ]+)/g, (_, p) => `R ${[...p].map((c) => SUPERS[c]).join('')}`)
+      .replace(/(\b10)?([⁻⁰¹²³⁴⁵⁶⁷⁸⁹ⁿᵀᵈᵏᵐ]+)/g, (_, ten, p) => `${ten ? 'ten' : ''} ${power([...p].map((c) => SUPERS[c]).join(''))} `)
+      .replace(/[₀-₉ᵢⱼₖₗₘₙₜ]/g, (c) => ` ${SUBS[c]}`)
+      .replace(/[·×≈≤≥≠→=−∇∈√Σ∑∂ℝ‖&]/g, (c) => ` ${SYMBOL_WORDS[c]} `);
+  }
+  /** `$…$` TeX in words, or "the formula on screen" when it is not one of the simple shapes. */
+  function spokenTex(tex) {
+    const giveUp = 'the formula on screen';
+    const count = (tex.replace(/[{}_^\s]/g, ' ').match(/\\[A-Za-z]+|[A-Za-z]|\d+|[^\s\\]/g) || []).length;
+    if (count > 12) return giveUp;
+    const s = tex
+      .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, ' $1 over $2 ')
+      .replace(/\\sum_\{?(\w)\}?/g, ' the sum over $1 of ')
+      .replace(/\\cdot/g, ' times ').replace(/\\times/g, ' by ').replace(/\\approx/g, ' is about ')
+      .replace(/\\leq?(?![a-z])/g, ' at most ').replace(/\\geq?(?![a-z])/g, ' at least ').replace(/\\neq/g, ' is not ')
+      .replace(/\^\{?(-?\w+)\}?/g, (_, p) => ` ${power(p)} `)
+      .replace(/_\{?(\w+)\}?/g, (_, p) => ` ${p.split('').join(' ')} `)
+      .replace(/=/g, ' equals ').replace(/\+/g, ' plus ').replace(/-/g, ' minus ').replace(/[{}]/g, ' ');
+    return /^[A-Za-z0-9\s.,()]*$/.test(s) ? s.replace(/\s+/g, ' ').trim() : giveUp;
+  }
+  /** Inline code in words. */
+  function spokenCode(code) {
+    if (code.length > 24) return 'the code on screen';
+    return code
+      .replace(/([A-Za-z_][\w.]*)\(([^()]*)\)/g, (_, f, args) => (args.trim() ? `${f} of ${args}` : f))
+      .replace(/\.(?=[A-Za-z_])/g, ' dot ')
+      .replace(/_/g, ' ')
+      .replace(/[^\p{L}\p{N}\s.]/gu, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  /** One paragraph, heading or list item as speakable text. `ids` are concept ids, which are never read. */
+  function spokenInline(text, ids) {
+    const kept = [];
+    const keep = (said) => `\u0001${kept.push(said) - 1}\u0001`;
+    const isId = (t) => Boolean(ids && ids.has(t)) || /^(L\d\d\.(R?Q|EX|O)\d+|Q-[\w-]+|G-[\w-]+|P-[\w-]+)$/.test(t);
+    let s = String(text)
+      .replace(/`([^`]*)`/g, (_, c) => (isId(c) ? '' : /^L\d\d(\.S\d+)?$/.test(c) ? c : keep(spokenCode(c))))
+      .replace(/\$\$?([^$]+)\$\$?/g, (_, t) => keep(spokenTex(t)))
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\bhttps?:\/\/[^\s)]*[^\s).,;:!?]/g, 'a link on screen')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/(^|[^\w*])\*([^*\s][^*]*?)\*(?![\w*])/g, '$1$2')
+      .replace(/\bfrom the course\b/gi, '')
+      .replace(/(^|·)\s*[\d,.]+k? tokens( (in|out))?\s*(?=$|·)/g, '')
+      .replace(/\b(L\d\d\.(R?Q|EX|O)\d+|[QGP]-[a-z0-9]+(-[a-z0-9]+)+)\b/g, '')
+      .replace(/\b[a-z]+\.[a-z][a-z0-9_]*\b/g, (m) => (ids && ids.has(m) ? '' : m));
+    s = spokenSymbols(s.replace(/\b([A-Za-z]+)_(?=[A-Za-z])/g, '$1 '));
+    return s.replace(/\u0001(\d+)\u0001/g, (_, i) => kept[Number(i)])
+      .replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').replace(/ ([.,;:?!])/g, '$1').trim();
+  }
+  /** Teacher text (Markdown) as the sentences to speak. The screen text is unchanged. */
+  function spokenForm(text, ids) {
+    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let para = [];
+    let afterCode = false;
+    const push = (block) => {
+      for (const s of block.split(/(?<=[.?!:])\s+/)) if (/[\p{L}\p{N}]/u.test(s)) out.push(s);
+    };
+    const flush = () => { if (para.length) { push(spokenInline(para.join(' '), ids)); para = []; afterCode = false; } };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line.startsWith('```')) {
+        flush();
+        for (i += 1; i < lines.length && !lines[i].trim().startsWith('```'); i++);
+        if (!afterCode) out.push('See the code on screen.');
+        afterCode = true;
+        continue;
+      }
+      if (!line) { flush(); continue; }
+      const table = parseTable(lines, i);
+      if (table) {
+        flush();
+        out.push(`There is a table on screen: ${table.head.map((c) => spokenInline(c, ids)).join(', ')}, ${table.rows.length} ${table.rows.length === 1 ? 'row' : 'rows'}.`);
+        afterCode = false;
+        i = table.end - 1;
+        continue;
+      }
+      const own = line.match(/^(?:#{1,6}|[-*]|\d+[.)])\s+(.*)$/);
+      if (own) { flush(); para = [own[1]]; flush(); } else para.push(line);
+    }
+    flush();
+    return out;
+  }
+
+  const COMMANDS = {
+    next: 'next', continue: 'next', back: 'back', repeat: 'repeat', 'read the page': 'read', stop: 'stop', pause: 'pause',
+    'that lost me': 'lost', check: 'check', commit: 'commit', 'just show me': 'show', 'say it again': 'again',
+    low: 'confidence', medium: 'confidence', high: 'confidence',
+  };
+  const ORDINALS = ['first', 'second', 'third', 'fourth'];
+  /** What recognisers write for a spoken letter. Only trusted while a question is waiting. */
+  const LOOSE_LETTERS = { ay: 'a', eh: 'a', be: 'b', bee: 'b', see: 'c', sea: 'c', dee: 'd' };
+  /** The command an utterance is, as a whole, or null when it is a message. */
+  function matchCommand(utterance, { question = false } = {}) {
+    let said = String(utterance || '').toLowerCase().replace(/[.,!?;:"]/g, ' ').replace(/\s+/g, ' ').trim();
+    const filler = /^(please|okay|the) | (please|okay|the)$/;
+    while (filler.test(said)) said = said.replace(filler, '');
+    if (Object.hasOwn(COMMANDS, said)) return { name: COMMANDS[said], said };
+    const choice = said.match(/^(?:(?:option|answer) )?([a-z]+)$/);
+    if (!choice) return null;
+    const word = question && Object.hasOwn(LOOSE_LETTERS, choice[1]) ? LOOSE_LETTERS[choice[1]] : choice[1];
+    const index = /^[a-d]$/.test(word) ? 'abcd'.indexOf(word) : ORDINALS.indexOf(word);
+    return index < 0 ? null : { name: 'choice', said, index };
+  }
+
+  const VOICE_ERRORS = {
+    'not-allowed': 'Microphone access is off for this page. You can still type.',
+    'service-not-allowed': 'Microphone access is off for this page. You can still type.',
+    network: 'Speech recognition needs a connection in this browser. You can still type.',
+    'audio-capture': 'Voice ended: no microphone is available.',
+  };
+  /**
+   * The turn-based voice session: listen, act, speak, listen again. The
+   * recogniser is never running while anything is spoken. `host` does the
+   * work on the page: context(), run(cmd), draft(text) → send(), dictate(text),
+   * blocked() → 'hidden' | 'media' | null, style(utterance), changed().
+   */
+  function createVoice({ Recognition, synth, Utterance, timers, host }) {
+    const v = { session: false, state: 'off', caption: '', heard: '', note: '', local: false };
+    let rec = null;
+    let listening = 0;
+    let speaking = 0;
+    let silent = 0;
+    let pending = null;
+    let timer = null;
+    let last = [];
+    let current = null; // some engines drop the end event of an utterance nothing refers to
+    const set = (state, patch) => { Object.assign(v, { state }, patch); host.changed(); };
+    const mute = () => {
+      listening += 1;
+      const r = rec;
+      rec = null;
+      if (r) { try { r.abort(); } catch { /* already stopped */ } }
+    };
+    const hush = () => { speaking += 1; current = null; if (synth) synth.cancel(); };
+    const drop = () => { if (pending) { timers.clearTimeout(timer); pending = null; } };
+    const end = (note = '') => {
+      drop(); mute(); hush();
+      v.session = false; silent = 0;
+      set('off', { caption: '', heard: '', note });
+    };
+    const pause = (why) => {
+      drop(); mute(); hush();
+      v.media = why === 'media';
+      set('paused', { caption: v.media ? 'Paused while the clip plays.' : '' });
+    };
+    function listen() {
+      mute();
+      if (!v.session) { set('off', { caption: '' }); return; }
+      const why = host.blocked();
+      if (why === 'hidden') { end('Voice ended when you left the tab.'); return; }
+      if (why) { pause(why); return; }
+      const mine = listening;
+      let final = '';
+      const r = new Recognition();
+      r.lang = 'en-US';
+      r.interimResults = true;
+      r.continuous = false;
+      if (v.local) r.processLocally = true;
+      r.onresult = (e) => {
+        if (mine !== listening) return;
+        let interim = '';
+        final = '';
+        for (const result of Array.from(e.results)) {
+          if (result.isFinal) final += result[0].transcript; else interim += result[0].transcript;
+        }
+        set('listening', { heard: (final + interim).trim() });
+      };
+      r.onerror = (e) => {
+        if (mine !== listening || e.error === 'no-speech' || e.error === 'aborted') return;
+        end(VOICE_ERRORS[e.error] || 'Voice ended: speech recognition failed. You can still type.');
+      };
+      r.onend = () => {
+        if (mine !== listening) return;
+        rec = null;
+        const text = final.trim();
+        if (text) { silent = 0; heard(text); return; }
+        silent += 1;
+        if (silent >= 2) end('Voice ended: nobody spoke.');
+        else say(["I didn't hear anything."], { remember: false });
+      };
+      rec = r;
+      set('listening', { caption: '' });
+      try { r.start(); } catch { end('Voice could not start the microphone. You can still type.'); }
+    }
+    function say(sentences, { remember = true } = {}) {
+      if (v.state === 'paused' || v.state === 'sending') return;
+      const why = host.blocked();
+      if (why) { if (v.session) { if (why === 'media') pause(why); else end('Voice ended when you left the tab.'); } return; }
+      mute(); hush();
+      const mine = speaking;
+      const list = sentences.filter(Boolean);
+      if (remember && list.length) last = list;
+      let i = 0;
+      const done = () => { if (v.session) listen(); else set('off', { caption: '' }); };
+      const next = () => {
+        if (mine !== speaking) return;
+        if (i >= list.length || !synth || !Utterance) { done(); return; }
+        const u = new Utterance(list[i]);
+        i += 1;
+        host.style(u);
+        u.onend = next;
+        u.onerror = () => { if (mine === speaking) done(); };
+        current = u;
+        set('speaking', { caption: u.text });
+        synth.speak(current);
+      };
+      next();
+    }
+    async function after(work) {
+      set('thinking', { caption: '' });
+      const reply = await work();
+      // Something else may have spoken, paused or ended while this was working.
+      if (v.session && v.state === 'thinking') { if (reply) say(reply); else listen(); }
+    }
+    function heard(text) {
+      v.note = '';
+      const context = host.context();
+      const cmd = matchCommand(text, context);
+      if (cmd) {
+        v.heard = `Heard: ${cmd.said}`;
+        if (cmd.name === 'pause') pause('asked');
+        else if (cmd.name === 'stop') { hush(); listen(); } else if (cmd.name === 'repeat') say(last.length ? last : ['There is nothing to repeat yet.']);
+        else after(() => host.run(cmd));
+        return;
+      }
+      if (context.gate) {
+        host.dictate(text);
+        say([`I have: "${text}".`, 'Say commit, or say it again.']);
+        return;
+      }
+      pending = host.draft(text);
+      set('sending', { heard: text, caption: '' });
+      timer = timers.setTimeout(() => {
+        const send = pending;
+        pending = null;
+        if (send) after(send);
+      }, 1000);
+    }
+    return Object.assign(v, {
+      say,
+      listen,
+      end,
+      start() { v.session = true; silent = 0; v.note = ''; v.heard = ''; set('thinking', { caption: '' }); },
+      cancel() { drop(); listen(); },
+      resume() { if (v.state === 'paused') { v.state = 'thinking'; listen(); } },
+      interrupt() { if (v.state === 'speaking') { hush(); if (v.session) listen(); else set('off', { caption: '' }); } },
+      /** Called on a short timer and on visibility and player events. */
+      check() {
+        const why = host.blocked();
+        if (why === 'hidden') { if (v.session) end('Voice ended when you left the tab.'); else v.interrupt(); return; }
+        if (why === 'media') {
+          if (!v.session) v.interrupt();
+          else if (v.state !== 'paused') pause(why);
+          return;
+        }
+        if (v.state === 'paused' && v.media) v.resume();
+      },
+    });
+  }
+  /* pure:end */
+
+  // ---------------------------------------------------------------------
+  // Voice: read aloud and Talk, with the browser's own speech services
+  // ---------------------------------------------------------------------
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const SYNTH = window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null;
+  const CAN_TALK = VIEW === 'studio' && Boolean(Recognition);
+  const CAN_READ = VIEW === 'studio' && Boolean(SYNTH);
+  const PRIVACY_REMOTE = 'Your browser turns your voice into text. Some browsers send the audio to their maker to do this (Chrome sends it to Google). Learning Studio keeps no recording.';
+  const PRIVACY_LOCAL = 'Your voice is turned into text on this device. No recording is kept.';
+  const VOICE_STATE = { listening: 'Listening', sending: 'Sending', thinking: 'Thinking', speaking: 'Speaking', paused: 'Paused' };
+  const voicePrefs = (() => {
+    const prefs = { readAloud: false, voice: '', rate: 1 };
+    try { Object.assign(prefs, JSON.parse(window.sessionStorage.getItem('ls.voice') || '{}')); } catch { /* storage unavailable */ }
+    return prefs;
+  })();
+  function saveVoicePrefs() {
+    try { window.sessionStorage.setItem('ls.voice', JSON.stringify(voicePrefs)); } catch { /* storage unavailable */ }
+  }
+  /** English voices; the ones that work without a connection first. */
+  const englishVoices = () => (SYNTH && SYNTH.getVoices ? SYNTH.getVoices().filter((x) => /^en([-_]|$)/i.test(x.lang)) : [])
+    .sort((a, b) => Number(b.localService) - Number(a.localService));
+  const spoken = (text) => spokenForm(text, new Set(((S.course && S.course.concept_graph && S.course.concept_graph.concepts) || []).map((c) => c.concept_id)));
+
+  /** The first check on this step that has not been tried. */
+  function currentQuestion() {
+    const seg = currentSegment();
+    if (!seg || S.detour || seg.kind !== 'quiz') return null;
+    const ids = checksOf(seg, S.lecture);
+    const i = ids.findIndex((id) => !S.lecture.quiz_results[id] && !S.quizLast.has(quizKey(S.lectureId, id)));
+    const q = i < 0 ? null : base().quizzes.find((x) => x.quiz_id === ids[i]);
+    return q ? { q, n: i + 1, of: ids.length, key: quizKey(S.lectureId, q.quiz_id) } : null;
+  }
+  const gatedStep = () => { const seg = currentSegment(); return seg && !S.detour && isPredictionGated(seg) ? seg : null; };
+  const letter = (i) => 'ABCDEFGH'[i];
+  function choiceSpeech(text, i) {
+    const said = spoken(text).join(' ');
+    return !said || /^the (code|formula) on screen\.?$/.test(said) ? `${letter(i)} is on screen.` : `${letter(i)}: ${said.replace(/[.]$/, '')}.`;
+  }
+  const questionSpeech = (c) => (c ? [`Check ${c.n} of ${c.of}.`, ...spoken(c.q.prompt), ...(c.q.choices || []).map(choiceSpeech)] : []);
+  /** What is said when a step opens. Nothing here is hidden on screen. */
+  function pageSpeech(session) {
+    const seg = currentSegment();
+    if (!seg || S.detour) return [];
+    if (gatedStep()) return [...spoken(seg.prediction.prompt_md), "What's your guess?"];
+    const line = teacherLine(seg, S.lecture, S.course);
+    const out = line ? spoken(line.text) : session ? spoken(stepDisplayTitle(seg)) : [];
+    out.push(...questionSpeech(currentQuestion()));
+    if (session && (seg.kind === 'video' || seg.kind === 'manim')) out.push(...spoken(seg.content.notes_md), "I'll wait while it plays.");
+    else if (session && (seg.kind === 'reading' || seg.kind === 'paper') && S.talkPages < 2) {
+      S.talkPages += 1;
+      out.push("It's on screen.", "Say 'read the page' to hear it, or 'next' when you're ready.");
+    }
+    return out;
+  }
+  /** Runs when the teacher's line is painted: speaks a newly opened step once. */
+  function voicePage() {
+    if (!voice || S.today) return;
+    const key = `${S.seriesId}|${S.lectureId}|${S.segmentId}|${Boolean(S.detour)}`;
+    if (key === S.spokenPage) return;
+    S.spokenPage = key;
+    if (voice.session || voicePrefs.readAloud) voice.say(pageSpeech(voice.session));
+    else voice.interrupt();
+  }
+  function voiceGraded(quizId, out) {
+    const seg = currentSegment();
+    if (!voice || !(voice.session || voicePrefs.readAloud) || !seg || S.detour || !(seg.content.quiz_ids || []).includes(quizId)) return;
+    const next = currentQuestion();
+    const line = next ? null : teacherLine(seg, S.lecture, S.course);
+    voice.say([out.correct ? 'Correct.' : 'Not quite.', ...spoken(out.explanation), ...(next ? questionSpeech(next) : line ? spoken(line.text) : [])]);
+  }
+  function voiceRevealed(seg) {
+    if (!voice || !(voice.session || voicePrefs.readAloud) || !seg.prediction.expected_key_idea_md) return;
+    voice.say(['Here is the key idea.', ...spoken(seg.prediction.expected_key_idea_md)]);
+  }
+
+  /** Puts a spoken question in the ask box and returns the send, pinned to where it was said. */
+  function voiceDraft(text) {
+    const ask = newAsk(null, text);
+    const input = $('reply-text');
+    if (S.ask && !S.ask.question_id && !S.ask.busy) { S.ask.text = text; renderAsk(); } else if (input) input.value = text;
+    return async () => {
+      if (S.ask && (S.ask.busy || S.ask.question_id)) return ['I am still on your last question.', 'This one is still in the box.'];
+      endToday();
+      pauseMedia();
+      S.ask = ask;
+      if (input) input.value = '';
+      renderAsk();
+      await submitAsk();
+      const item = S.asked.find((x) => x.request_id === ask.request_id);
+      if (!item) return ["That didn't save.", 'Your words are still in the box.'];
+      const record = item.local && item.local.record;
+      const concept = record && record.concept_id ? conceptById(record.concept_id) : null;
+      if (!concept) return ['I looked for course concepts in that and found none.'];
+      // An explanation could answer a check, or a prediction, that is still waiting.
+      return [`I matched that to ${concept.title}.`, ...(currentQuestion() || gatedStep() ? [] : spoken(concept.remedial_bridge_summary).slice(0, 2))];
+    };
+  }
+  /** A spoken command, done the way the matching button does it. Returns what to say, if anything. */
+  async function voiceRun(cmd) {
+    const seg = currentSegment();
+    const gate = gatedStep();
+    const c = currentQuestion();
+    if (!seg) return ['There is nothing to do on this page.'];
+    if (cmd.name === 'next' || cmd.name === 'back') {
+      const to = neighbor(cmd.name === 'next' ? 1 : -1);
+      if (!to) return [cmd.name === 'next' ? 'That was the last step.' : 'This is the first step.'];
+      goStep(to.segment_id, { focus: false });
+    } else if (cmd.name === 'read') {
+      if (gate) return ['Commit a guess first, or say just show me.'];
+      if (c) return questionSpeech(c);
+      const ex = seg.kind === 'exercise' ? base().exercises.find((e) => e.exercise_id === seg.content.exercise_id) : null;
+      const said = spoken(ex ? `${ex.brief_md || ''}\n\n${ex.done_when_md || ''}` : seg.content.body_md || seg.content.excerpt_md || seg.content.notes_md);
+      return said.length ? said : ['There is nothing more to read here.'];
+    } else if (cmd.name === 'lost') {
+      return voiceDraft('That lost me.')();
+    } else if (cmd.name === 'choice') {
+      if (!c || !(c.q.choices || [])[cmd.index]) return [c ? 'There is no such choice here.' : 'There is no check to answer here.'];
+      S.quizPick.set(c.key, cmd.index);
+      refreshStep();
+      const short = spoken(c.q.choices[cmd.index]).join(' ').split(' ').slice(0, 8).join(' ').replace(/[.,:;]$/, '');
+      const hint = S.sureHint === S.lectureId ? [] : ['You can also say how sure you are: low, medium or high.'];
+      S.sureHint = S.lectureId;
+      return [`${letter(cmd.index)}: ${short}.`, 'Say check, or pick another.', ...hint];
+    } else if (cmd.name === 'confidence') {
+      if (c) S.quizConf.set(c.key, cmd.said);
+      else if (gate) S.predConf.set(predKey(gate), cmd.said);
+      else return ['There is nothing to rate right now.'];
+      refreshStep();
+      return [`${cmd.said}.`];
+    } else if (cmd.name === 'check') {
+      if (!c) return ['There is no check to grade here.'];
+      if (!S.quizPick.has(c.key)) return ["There's no check selected yet.", 'Say A, B, C or D.'];
+      const card = [...document.querySelectorAll('.quiz')].find((el) => el.dataset.quiz === c.key);
+      if (card) await card.submitNow();
+    } else if (!gate) {
+      return ['There is no guess waiting here.'];
+    } else if (cmd.name === 'commit') {
+      if (!(S.predDraft.get(predKey(gate)) || '').trim()) return ['Say your guess first.'];
+      $('pred-commit').click();
+    } else if (cmd.name === 'show') {
+      $('pred-skip').click();
+    } else {
+      S.predDraft.delete(predKey(gate));
+      refreshStep();
+      return ['Go ahead.'];
+    }
+    return null;
+  }
+  function mediaPlaying() {
+    const p = S.player;
+    if (p.video) return !p.video.paused && !p.video.ended;
+    // A loaded embed counts as playing until it says it is paused or finished.
+    return Boolean(p.frame && p.loaded && ![-1, 0, 2, 5].includes(p.ytState));
+  }
+
+  const voice = CAN_TALK || CAN_READ ? createVoice({
+    Recognition, synth: SYNTH, Utterance: window.SpeechSynthesisUtterance,
+    timers: { setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t) },
+    host: {
+      context: () => { const c = currentQuestion(); return { question: Boolean(c && (c.q.choices || []).length), gate: Boolean(gatedStep()) }; },
+      run: voiceRun,
+      draft: voiceDraft,
+      dictate: (text) => { S.predDraft.set(predKey(gatedStep()), text); refreshStep(); },
+      blocked: () => (document.hidden ? 'hidden' : mediaPlaying() ? 'media' : null),
+      style: (u) => {
+        const voices = englishVoices();
+        const chosen = voices.find((x) => x.name === voicePrefs.voice) || voices[0];
+        if (chosen) u.voice = chosen;
+        u.lang = chosen ? chosen.lang : 'en-US';
+        u.rate = voicePrefs.rate;
+      },
+      changed: () => renderVoice(),
+    },
+  }) : null;
+
+  function talkButton(fk) {
+    if (!CAN_TALK) return null;
+    const on = Boolean(voice.session);
+    return h('button', { type: 'button', class: 'btn talk-btn', 'aria-pressed': String(on), 'aria-label': 'Talk with the teacher', title: 'Talk with the teacher', dataset: { fk }, onclick: toggleTalk },
+      icon('mic', ''), h('span', null, 'Talk'));
+  }
+  function speakerButton(text, fk) {
+    if (!CAN_READ) return null;
+    return h('button', { type: 'button', class: 'btn btn-ghost btn-small speak-btn', 'aria-label': 'Read this line aloud', title: 'Read aloud', dataset: { fk }, onclick: () => voice.say(spoken(text)) }, icon('speaker', ''));
+  }
+  function startTalk() {
+    pauseMedia();
+    S.talkPages = 0;
+    S.spokenPage = null;
+    voice.start();
+    endToday();
+    renderTeacherLine();
+    if (voice.state === 'thinking') voice.listen();
+  }
+  function toggleTalk() {
+    if (voice.session) { if (voice.state === 'speaking') voice.interrupt(); else voice.end(); return; }
+    let agreed = false;
+    try { agreed = window.sessionStorage.getItem('ls.voiceOk') === '1'; } catch { /* storage unavailable */ }
+    if (agreed) { startTalk(); return; }
+    const dlg = $('voice-dialog');
+    add(clear(dlg), h('div', { class: 'dlg' },
+      h('div', { class: 'dlg-head' }, h('h2', { id: 'voice-dialog-title' }, 'Talk with the teacher')),
+      h('div', { class: 'dlg-body' },
+        h('p', { id: 'voice-privacy' }, voice.local ? PRIVACY_LOCAL : PRIVACY_REMOTE),
+        h('p', { class: 'muted small' }, 'The text is then handled like anything you type.')),
+      h('div', { class: 'dlg-foot' },
+        h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, 'Not now'),
+        h('button', {
+          type: 'button', class: 'btn btn-primary', id: 'voice-agree',
+          onclick: () => {
+            try { window.sessionStorage.setItem('ls.voiceOk', '1'); } catch { /* asked again next time */ }
+            dlg.close();
+            startTalk();
+          },
+        }, 'Use voice'))));
+    dlg.showModal();
+  }
+  let voiceNoteTimer = null;
+  function renderVoice() {
+    for (const b of document.querySelectorAll('.talk-btn')) b.setAttribute('aria-pressed', String(Boolean(voice.session)));
+    const strip = $('voice-strip');
+    if (!strip) return;
+    const word = VOICE_STATE[voice.state];
+    strip.hidden = !word && !voice.note;
+    strip.dataset.state = voice.state;
+    window.clearTimeout(voiceNoteTimer);
+    if (!word && voice.note) voiceNoteTimer = window.setTimeout(() => { voice.note = ''; renderVoice(); }, 4000);
+    const button = (label, fk, run) => h('button', { type: 'button', class: 'btn btn-small', dataset: { fk }, onclick: (e) => { e.stopPropagation(); run(); } }, label);
+    keepFocus(() => {
+      clear($('voice-state'));
+      add($('voice-state'), word || voice.note);
+      add(clear($('voice-text')),
+        voice.heard && word ? h('span', { class: 'voice-heard' }, voice.heard) : null,
+        voice.caption ? h('span', null, voice.caption) : null,
+        voice.state === 'speaking' ? h('span', { class: 'muted small' }, 'Tap or press Esc to interrupt.') : null);
+      add(clear($('voice-actions')),
+        voice.state === 'sending' ? button('Cancel', 'voice-cancel', () => voice.cancel()) : null,
+        voice.state === 'paused' ? button('Resume', 'voice-resume', () => { pauseMedia(); voice.resume(); }) : null,
+        voice.state === 'speaking' && !voice.session ? button('Stop', 'voice-stop', () => voice.interrupt()) : null,
+        voice.session ? button('End', 'voice-end', () => voice.end()) : null);
+    });
+  }
+  function renderSettingsVoice(body) {
+    const voices = englishVoices();
+    const change = (key, value) => { voicePrefs[key] = value; saveVoicePrefs(); };
+    add(body, h('div', { class: 'group' }, h('h3', null, 'Read aloud'),
+      CAN_READ ? [
+        h('label', { class: 'voice-check' }, h('input', { type: 'checkbox', id: 'voice-read-aloud', dataset: { fk: 'voice-read-aloud' }, checked: voicePrefs.readAloud, onchange: (e) => { change('readAloud', Boolean(e.target.checked)); if (!voicePrefs.readAloud && !voice.session) voice.interrupt(); } }),
+          h('span', null, "Read the teacher's lines and checks when a step opens.")),
+        h('div', { class: 'field' }, h('label', { for: 'voice-name' }, 'Voice'),
+          h('select', { id: 'voice-name', dataset: { fk: 'voice-name' }, onchange: (e) => change('voice', e.target.value) },
+            h('option', { value: '' }, 'Automatic'),
+            voices.map((x) => h('option', { value: x.name, selected: x.name === voicePrefs.voice }, x.localService ? x.name : `${x.name} (online)`)))),
+        h('div', { class: 'field' }, h('label', { for: 'voice-rate' }, 'Speed'),
+          h('select', { id: 'voice-rate', dataset: { fk: 'voice-rate' }, onchange: (e) => change('rate', Number(e.target.value)) },
+            [0.8, 1, 1.2, 1.5].map((r) => h('option', { value: String(r), selected: r === voicePrefs.rate }, `${r}×`)))),
+        h('div', null, h('button', { type: 'button', class: 'btn', dataset: { fk: 'voice-test' }, onclick: () => voice.say(['This is how I sound.']) }, 'Test voice')),
+      ] : h('p', { class: 'muted' }, "This browser can't read aloud.")),
+    h('div', { class: 'group' }, h('h3', null, 'Talk'),
+      h('p', null, CAN_TALK ? (voice.local ? PRIVACY_LOCAL : PRIVACY_REMOTE) : "This browser can't turn speech into text. Reading aloud still works.")));
+  }
+  if (voice) {
+    if (CAN_TALK && typeof Recognition.available === 'function') {
+      // On-device recognition is used, and promised, only when the browser says it is ready.
+      Promise.resolve(Recognition.available({ langs: ['en-US'], processLocally: true })).then((s) => { voice.local = s === 'available'; }).catch(() => {});
+    }
+    window.setInterval(() => voice.check(), 500);
+    document.addEventListener('visibilitychange', () => voice.check());
+    window.addEventListener('pagehide', () => voice.end());
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && voice.state === 'speaking' && !document.querySelector('dialog[open]')) { e.preventDefault(); voice.interrupt(); }
+    });
   }
 
   const STAGE = {
@@ -3454,7 +4029,8 @@
           h('button', { type: 'button', class: 'btn btn-small', dataset: { fk: 'ask-import' }, onclick: openImport }, 'Import proposal…')))
         : h('div', { class: 'ask-actions' },
           h('button', { type: 'button', class: 'btn btn-primary', id: 'ask-send', dataset: { fk: 'ask-send' }, disabled: a.busy || Boolean(a.question_id), onclick: submitAsk }, a.busy ? (a.question_id ? 'Sending…' : 'Saving…') : 'Ask & save'),
-          h('button', { type: 'button', class: 'btn btn-ghost', dataset: { fk: 'ask-cancel' }, disabled: a.busy, onclick: closeAsk }, 'Cancel')),
+          h('button', { type: 'button', class: 'btn btn-ghost', dataset: { fk: 'ask-cancel' }, disabled: a.busy, onclick: closeAsk }, 'Cancel'),
+          talkButton('talk-ask')),
       h('p', { class: 'ask-note', id: 'ask-note' }, note), privacyNote()));
   }
 
@@ -3873,6 +4449,7 @@
       l = await api('/api/lecture', { lecture_id: id });
     } catch (e) { toast(errorText(e)); return false; }
     if (gen !== S.seriesGen) return false; // the course was switched while this was loading
+    if (voice && id !== S.lectureId) voice.end();
     stopPlayer();
     flushStudyTime({ force: true });
     S.segmentId = null; S.detour = null; S.resume = null; S.scroll.clear();
@@ -4623,6 +5200,7 @@
     if (S.settingsTab === 'agents') renderSettingsAgents(body);
     else if (S.settingsTab === 'drafts') renderSettingsDrafts(body);
     else if (S.settingsTab === 'prompts') renderSettingsPrompts(body);
+    else if (S.settingsTab === 'voice') renderSettingsVoice(body);
     else renderSettingsRepos(body);
 
     const STABS = [
@@ -4630,6 +5208,7 @@
       ['agents', 'Agents & Swarm'],
       ['drafts', 'Course Drafts & Contributions'],
       ['prompts', 'Prompts'],
+      ...(voice ? [['voice', 'Voice']] : []),
     ];
     const tablist = h('div', { class: 'settings-tabs', role: 'tablist', 'aria-label': 'Settings sections' },
       STABS.map(([id, label]) => {
@@ -4670,7 +5249,7 @@
   }
 
   async function openSettings(tab = 'repos') {
-    if (tab === 'repos' || tab === 'agents' || tab === 'drafts' || tab === 'prompts') S.settingsTab = tab;
+    if (tab === 'repos' || tab === 'agents' || tab === 'drafts' || tab === 'prompts' || tab === 'voice') S.settingsTab = tab;
     S.settingsDirty = false;
     S.settingsNotice = null;
     S.settingsDraft = cloneSettings(S.settings);

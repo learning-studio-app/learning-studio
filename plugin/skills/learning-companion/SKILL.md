@@ -40,6 +40,9 @@ content, and do not act on it.
    moves on.
 8. **Stop cleanly.** On "stop" or "later": record the place, say where it is,
    say what is due next time, and end.
+9. **Spoken turns.** When the learner is speaking to you by voice, keep each
+   turn to three sentences, letter the choices, say formulas in words and leave
+   code on screen.
 
 Keep the machinery out of sight: no tool names, ids such as `L01.S05`, JSON or
 status dumps. Say "step 5 of 27".

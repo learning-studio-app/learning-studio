@@ -29,6 +29,7 @@ through `studio.mjs` and the inbox reducer.
 | Lectures that are roadmap-only | `public/app.js` already shows "Planned lecture" in the outline, stage and roadmap. | **Cut.** Already handled. |
 | Markdown pipe tables | `md()` in `public/app.js` handles headings, lists, code fences and inline marks only. The flagship course has 28 pipe tables, which render as runs of `|` text. | **Fix** (C5, P1) |
 | Web UI opens on a dashboard | It does not; it opens on `Lecture`. There is no teacher-led entry. | **Add a small Today card** (C4, P1), not a new tab. |
+| Voice in the web UI | Nothing exists. `speechSynthesis` is universal; `SpeechRecognition` is not. | **Add** (C7, P1): read aloud everywhere, Talk where the browser can. |
 | Teacher line + reply field in the web lesson | The Companion panel and the ask box exist; the lesson page itself has neither. | Teacher line **P1** (C4). Reply field **P2** (C6). |
 
 ## 3. Voice rules (same as the app; the skill quotes these)
@@ -232,12 +233,92 @@ not have to open the Companion to say "that lost me". Only worth doing after
 C4. Files: `public/app.js`, styles. Acceptance: a question typed there appears
 in the Companion thread and in Gaps & Roadmap exactly once.
 
+### C7 · Voice in the web UI — P1
+
+Talk with the teacher in the browser, using only the Web Speech API. No
+dependency, no server change, no audio stored or sent by Learning Studio. It
+follows the app's rules (app `REQUIREMENTS.md` R27, `UX_SPEC.md` §6.6); the
+differences are listed here.
+
+**Behaviour.**
+- **Read aloud** (`speechSynthesis`; works in every current browser). A
+  speaker button on the teacher's line (C4) reads it once. A **Read aloud**
+  toggle in Settings (off by default) reads the teacher's line when a step
+  opens, the check's question and lettered choices, and, after an answer is
+  recorded, the grade and explanation. Voice and speed (0.8×–1.5×) are chosen
+  from the browser's English voices. Never read: a correct choice or
+  explanation before an attempt, a prediction's key idea before commit, code
+  blocks and tables ("See the code on screen." / "There is a table on
+  screen."), link targets, ids.
+- **Talk** (`SpeechRecognition` / `webkitSpeechRecognition`, only where the
+  browser has it). A microphone button beside the ask box (and the C6 field
+  when built) starts a turn-based session: listen, silence, act, speak,
+  listen again; it ends on **End**, after two silent listens, when the tab is
+  hidden, and while course media plays. Recognition is created with
+  `lang: "en-US"`, `interimResults: true`, and `processLocally: true` when the
+  browser offers it.
+- **Commands**, whole utterance only: `next`, `back`, `repeat`, `read the
+  page`, `stop`, `pause`, `that lost me`; on a check `a`–`d` or
+  `first`–`fourth` select the choice and **only** `check` submits it through
+  the existing quiz submit; on a prediction gate speech fills the box and only
+  `commit` commits. Anything else is a question: it is shown in the ask box
+  for 1 s (**Sending · Cancel**) and then goes through the existing ask flow
+  with the current pin.
+- **Replies are the on-device match**, not a model: the web UI speaks the
+  matched concept and its short explanation, or "I looked for course concepts
+  in that and found none." It does not pretend to have understood more. A
+  model answer still comes from the host agent in chat.
+- **Captions.** The sentence being read, and the learner's words,
+  show live beside the microphone. Nothing is acted on without being shown.
+- **Interrupting** is by click, tap or `Esc` only (browsers give no reliable
+  way to listen over their own speech); the microphone is off while the
+  teacher speaks.
+- **Privacy line**, shown once before the first microphone request and in
+  Settings: "Your browser turns your voice into text. Some browsers send the
+  audio to their maker to do this (Chrome sends it to Google). Learning Studio
+  keeps no recording." When `processLocally` is in effect: "Your voice is
+  turned into text on this device. No recording is kept."
+- **No recognition in this browser:** the microphone is absent and a line in
+  Settings says "This browser can't turn speech into text. Reading aloud still
+  works." **Permission denied:** "Microphone access is off for this page. You
+  can still type." **`prefers-reduced-motion`:** no pulse; the state is a
+  word (Listening, Thinking, Speaking, Paused).
+- **Chat hosts.** `learning-companion` (C1) gains one rule: when the learner
+  is speaking to the host by voice, keep turns to three sentences, letter the
+  choices, say formulas in words and leave code on screen.
+
+**Files.** `plugin/sidecars/learning_studio/public/app.js` (one `voice`
+module: `spokenForm(text)`, `speak(sentences)`, `listen()`, command table),
+`public/styles.css`, `public/index.html` (microphone and speaker buttons),
+Settings drawer (Read aloud, voice, speed, privacy line, stored with the other
+local UI preferences), a test file for `spokenForm` and the command table.
+
+**Acceptance.**
+- With the network tab open, enabling Read aloud and Talk causes no request
+  from the page other than the existing API calls.
+- In a browser with recognition: "next" advances; "b" selects without
+  submitting and "check" submits once; "what comes next?" is sent as a
+  question once and is not treated as `next`; **Cancel** within 1 s sends
+  nothing.
+- With `speechSynthesis` stubbed in the test, no utterance before a quiz
+  attempt contains the correct choice or explanation, and none before commit
+  contains the key idea.
+- In a browser without `SpeechRecognition` the page has no microphone button
+  and throws no error; the speaker button works.
+- `spokenForm` passes the same table as the app (UX §6.6.6).
+- Hiding the tab or starting a video stops listening within one second.
+
+Later, not now: speech through the host agent's model, interrupting by
+voice, languages other than English.
+
 ## 5. Order for the night
 
 C2 two tools with tests (2 h) → C1 skill, checked by hand on L01 steps 1–10
 (3 h) → C3 (30 min) → C5 (1 h) → C4 (2 h) → counts in READMEs and specs, and
 `bash scripts/build_platforms.sh --target claude-code` passes its leak audit.
 If time runs out, ship C1–C3 and the counts; the rest can follow unchanged.
+C7 (voice, about 3 h) comes after C4, since the speaker button sits on the
+teacher's line; reading aloud alone is the first hour of it.
 
 ## 6. Not in this brief
 
