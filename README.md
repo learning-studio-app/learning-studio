@@ -28,10 +28,11 @@ learning-studio/
 │                                # (books, 48 arXiv/venue papers, docs/repos, videos)
 ├── core/
 │   └── mcp/
-│       ├── server.mjs           # Zero-dep stdio MCP 2024-11-05 server (36 tools, 9 resources)
+│       ├── server.mjs           # Zero-dep stdio MCP 2024-11-05 server (47 tools, 9 resources)
 │       └── server.test.mjs      # Stdio JSON-RPC round-trip tests
-├── skills/                      # Canonical portable Agent Skills (7 SKILL.md skills)
+├── skills/                      # Canonical portable Agent Skills (8 SKILL.md skills)
 │   ├── learning-companion/      # Teaches a lesson in chat, one step at a time
+│   ├── nudge/                   # When and how to suggest (from learning-studio-core)
 │   ├── learning-tutor/          # Pinned-question tutoring & remediation proposals
 │   ├── course-author/           # Objective -> graph review -> n-way swarm build
 │   ├── course-evolve/           # Branch-based course updates & fork/PR workflow
@@ -66,7 +67,7 @@ learning-studio/
 │   ├── install.sh               # Local installer (course-free default; dynamic skills + MCP)
 │   ├── package_portable.sh      # Reproducible tarball (~670 KB / ~0.65 MiB) & series/catalog/MCP export
 │   ├── rules/AGENTS.md          # Always-on routing rule for all 8 LEARNING_STUDIO_*_V1 markers
-│   ├── skills/                  # Byte-identical copy of the 7 portable Agent Skills
+│   ├── skills/                  # Byte-identical copy of the 8 portable Agent Skills
 │   └── sidecars/learning_studio/
 │       ├── main.mjs             # SidecarApp & --standalone loopback entry point
 │       ├── sidecar.json         # UI views & scoped ${PLUGIN_DATA} agent grants
@@ -184,7 +185,7 @@ bash plugin/package_portable.sh \
 
 Pass `--target antigravity|claude-code|vscode|zed|chatgpt-codex` to build a
 single target. Every bundle includes the shared course-free engine,
-`mcp/server.mjs`, the offline parent catalog snapshot, and all 7 portable
+`mcp/server.mjs`, the offline parent catalog snapshot, and all 8 portable
 skills, and is checked by the zero-internal-leak audit before being written.
 Pass `--include-course` to `build_platforms.sh` (with optional `--no-media` /
 `--no-labs`) or `--include-bundled-course` to `plugin/package_portable.sh` /
@@ -263,7 +264,7 @@ run:
 node core/mcp/server.mjs --data-dir "$HOME/.learning-studio"
 ```
 
-Exposes **36 tools**, **9 static resources**, and **2 resource templates**
+Exposes **47 tools**, **9 static resources**, and **2 resource templates**
 (covering all **7** portable skills) over stdio MCP `2024-11-05`:
 
 - **Learning loop & review (13):** `learning_studio_status`,

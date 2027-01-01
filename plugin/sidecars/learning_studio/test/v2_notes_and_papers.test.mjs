@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync,
+  readFileSync, rmSync, statSync,
   symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -149,9 +150,13 @@ test('NotesStore: CRUD lifecycle, persistence, permissions, and generic Git comm
   assert.equal(created.note.directed_instruction, null);
   assert.equal('agent_handoff' in created, false);
 
-  const file = join(root, 'learner_repo', 'notes', 'llm-2027.jsonl');
-  assert.ok(existsSync(file));
+  // Written as the app writes it: a Markdown file and an anchor.
+  const dir = join(root, 'learner_repo', 'notes');
+  const year = join(dir, String(new Date(clock.now()).getUTCFullYear()));
+  const file = join(year, readdirSync(year)[0]);
+  assert.match(readFileSync(file, 'utf8'), /^---\nid: /);
   assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.ok(!existsSync(join(dir, 'llm-2027.jsonl')));
 
   // Get by ID (both scoped and unscoped).
   assert.deepEqual(store.get(created.note.note_id), created.note);
@@ -184,12 +189,12 @@ test('NotesStore: CRUD lifecycle, persistence, permissions, and generic Git comm
   const del = store.delete({ note_id: created.note.note_id });
   assert.deepEqual(del, { ok: true, deleted: true, note_id: created.note.note_id, scope: 'llm-2027' });
   assert.equal(store.list().total, 0);
-  assert.equal(readFileSync(file, 'utf8'), '');
+  assert.equal(existsSync(file), false);
 
   // All Git commits had generic label <= 60 chars and zero learner text.
   assert.equal(commits.length, 3);
   for (const c of commits) {
-    assert.deepEqual(c.paths, [file]);
+    assert.ok(c.paths.includes(file));
     assert.equal(c.meta.significant, true);
     assert.equal(c.meta.label, 'note updated');
     assert.ok(c.meta.label.length <= 60);
@@ -964,10 +969,10 @@ test('NotesStore & PaperReaderStore: symlinked dataRoot works; corrupt files & u
   writeFileSync(join(realRoot, 'learner_repo', 'notes', 'standalone.jsonl'), '{broken json\n');
   const listed = notes.list({ scope: 'standalone' });
   assert.equal(listed.ok, true);
-  assert.equal(listed.notes.length, 1);
-  assert.equal(listed.notes[0].unreadable, true);
-  assert.equal(listed.notes[0].scope, 'standalone');
-  assert.equal(listed.notes[0].error, 'notes_corrupt');
+  assert.equal(listed.notes.length, 2);
+  const [unreadable] = listed.notes.filter((x) => x.unreadable);
+  assert.equal(unreadable.scope, 'standalone');
+  assert.equal(unreadable.error, 'notes_corrupt');
   assert.throws(() => notes.create({ scope: 'standalone', title: 'blocked' }), apiErr(503, 'storage_unavailable'));
 });
 

@@ -462,7 +462,7 @@ paths:
   /api/repo/sync:
     post:
       operationId: syncLearnerRepo
-      summary: Pull (fast-forward only) and optionally push the private learner repository.
+      summary: Pull (fast-forward or merge) and optionally push the private learner repository.
       requestBody:
         required: true
         content:

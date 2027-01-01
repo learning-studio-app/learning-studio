@@ -26,6 +26,8 @@ import { CourseAuthor } from './course_author.mjs';
 import { CurriculumError, loadCurriculum } from './curriculum_loader.mjs';
 import { GitError, GitRepo, isLearnerPath, shellQuote, validateRemoteUrl, validateSeriesId } from './git_repo.mjs';
 import { ApiError, validateArtifactProposal } from './inbox_reducer.mjs';
+import { Knowledge } from './knowledge.mjs';
+import { resolver } from './sync_merge.mjs';
 import { NotesStore } from './notes.mjs';
 import { PaperReaderStore } from './paper_reader.mjs';
 import { PromptOverrideStore } from './prompt_overrides.mjs';
@@ -82,6 +84,8 @@ export class Workspace {
   #papers = null;
   #activity = null;
   #standalonePropositions = null;
+  #knowledge = null;
+  #courses = new Map();
   #artifactInboxSigs = new Map();
 
   /**
@@ -364,7 +368,49 @@ export class Workspace {
     return [...byId.values()];
   }
 
+  /** What the teacher knows (see knowledge.mjs). Only the writer opens it. */
+  get knowledge() {
+    if (!this.#dataRoot || !this.#lock?.held) {
+      throw new ApiError(503, 'storage_unavailable', { detail: this.#bootError || 'no_writer' });
+    }
+    this.#knowledge ??= new Knowledge({
+      dataRoot: this.#dataRoot, now: this.#now, log: this.#log,
+      activeSeries: () => this.#activeId,
+      courseOf: (id) => this.#knowledgeCourse(id),
+      onWritten: (paths) => { if (this.#gitState === 'ok') this.#git.commitPaths(paths, 'learner knowledge'); },
+    });
+    return this.#knowledge;
+  }
+
+  /** A mounted series' curriculum, for topics and events, without opening its learner service. */
+  #knowledgeCourse(id) {
+    const authored = this.#authoredDir(id);
+    const submodule = !authored && this.#gitState === 'ok' && this.#git.hasCheckout(id) &&
+      existsSync(join(this.#git.courseDir(id), 'course.json'));
+    const bundled = !authored && !submodule && this.#hasBundledCourse() && id === this.#bundle.seriesId;
+    const dir = authored || (submodule ? this.#git.courseDir(id) : bundled ? this.#bundle.curriculumDir : null);
+    if (!dir) return null;
+    let stamp;
+    try { stamp = statSync(join(dir, 'course.json')).mtimeMs; } catch { return null; }
+    const held = this.#courses.get(id);
+    if (held && held.dir === dir && held.stamp === stamp) return held;
+    let curriculum;
+    try { curriculum = loadCurriculum(dir, { mediaDir: join(dir, 'media') }); } catch { return null; }
+    let commit = '';
+    if (submodule) { try { commit = this.#git.pinOf(id) || ''; } catch { /* unknown */ } }
+    const course = { dir, stamp, curriculum, commit };
+    this.#courses.set(id, course);
+    return course;
+  }
+
   #onMaterialized = (paths, meta) => {
+    // A journal line is a record of learning: make its events and commit them with it.
+    if (this.#lock?.held && paths.some((p) => p.endsWith('gap_journal.jsonl'))) {
+      try {
+        this.knowledge.convert();
+        paths = [...paths, ...this.knowledge.takeWritten()];
+      } catch { /* made on the next knowledge request */ }
+    }
     if (this.#gitState !== 'ok') return;
     if (meta && meta.significant) this.#git.commitPaths(paths, meta.label || 'update');
     else this.#git.deferPaths(paths);
@@ -383,6 +429,11 @@ export class Workspace {
     if (!this.#notes) {
       this.#notes = new NotesStore({
         dataRoot: this.#dataRoot, lock: this.#lock, now: this.#now, onMaterialized: this.#onMaterialized,
+        courseOf: (id) => this.#knowledgeCourse(id),
+        onTaken: (taken) => {
+          // The note is saved either way.
+          try { return this.knowledge.noteTaken(taken); } catch { return []; }
+        },
       });
     }
     return this.#notes;
@@ -1158,16 +1209,19 @@ export class Workspace {
     manual.push('# Verify the resulting state and restart the sidecar before making any further progress.');
     // Incoming commits may only carry learner files and course pins.
     const allowed = (name) =>
+      (name.startsWith('conversations/') && isLearnerPath(name)) ||
       /^state\/[a-z0-9][a-z0-9_-]{0,63}\/(learner_state\.json|gap_journal\.jsonl|propositions\.jsonl)$/.test(name) ||
       /^overlays\/[a-z0-9][a-z0-9_-]{0,63}\/(L[0-9]{2}\.overlay\.json|course\.overlay\.json)$/.test(name) ||
       /^overlays\/[a-z0-9][a-z0-9_-]{0,63}\/lessons\/SUP-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{8}\.json$/.test(name) ||
-      ((name === 'propositions/standalone.jsonl' || name.startsWith('notes/') || name.startsWith('papers/')) && isLearnerPath(name)) ||
+      ((name === 'propositions/standalone.jsonl' || name.startsWith('notes/') || name.startsWith('papers/') ||
+        name.startsWith('knowledge/')) && isLearnerPath(name)) ||
       /^courses\/[a-z0-9][a-z0-9_-]{0,63}$/.test(name) || name === '.gitmodules' || name === '.gitignore';
     const active = this.#activeId;
     let result;
     try {
       result = await this.#git.sync({
         push, allowed, validate: this.#validateCourse,
+        resolve: resolver({ courseOf: (id) => this.#knowledgeCourse(id)?.curriculum ?? null, nowMs: this.#now() }),
         beforeMerge: () => { this.#requireGit(); if (this.#core) this.#core.close(); },
         validateState: () => {
           const stateRoot = join(this.#git.repoDir, 'state');
@@ -1212,6 +1266,8 @@ export class Workspace {
         afterMerge: (pulledFiles = []) => {
           this.#standalonePropositions = null;
           this.#open(active || this.#readActive());
+          // Journals were merged and numbered again: read them from the start.
+          try { this.knowledge.journalsChanged(); } catch { /* ignored lines stay ignored */ }
           if (Array.isArray(pulledFiles) && pulledFiles.length > 0) {
             if (pulledFiles.some((f) => f.startsWith('notes/'))) {
               try { this.notes.bumpRevision(); } catch { /* ignore */ }

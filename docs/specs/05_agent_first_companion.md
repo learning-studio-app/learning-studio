@@ -327,3 +327,96 @@ teacher's line; reading aloud alone is the first hour of it.
 - Replacing the four tabs, or a full Today screen.
 - Any change to the gap engine, the reducer, schemas or protocol markers.
 - Model providers: the host agent is the model.
+
+## 7. C8: a teacher that knows you (after the app's increment 9)
+
+The records, rules, skill and prompt are shared: `learning-studio-core`
+(`docs/DESIGN.md` is the source of truth; the app's R30 and UX §7.10 and §8.9
+say what the learner sees). The plugin runs the same core as WebAssembly, so
+there is no second implementation of any rule. No field of
+`learner_state.json` changes, and the gap engine keeps working as it does.
+
+**Files.** The core's, in the same learner repo: `knowledge/events/*.jsonl`,
+`knowledge/topics.jsonl`, `knowledge/erased.jsonl`, `knowledge/wiki/**.md`, `notes/**` (synced), and
+`local/**` (never synced, rebuilt when missing). Extend `isLearnerPath` with:
+
+- `^knowledge\/events\/\d{4}-\d{2}\.jsonl$`
+- `^knowledge\/(topics|erased)\.jsonl$` (without `erased.jsonl` a sync
+  would bring erased data back)
+- `^knowledge\/wiki\/(index|about-me)\.md$` and
+  `^knowledge\/wiki\/topics\/[a-z0-9][a-z0-9_.-]{0,95}\.md$`
+- `^notes\/\d{4}\/[A-Za-z0-9_.-]+\.md$`, files inside the note's own
+  folder, and `^notes\/anchors\/[A-Za-z0-9_.-]+\.jsonl$`
+
+`local/` is never staged. The jsonl files merge by union of lines; pages merge
+through the core with the common ancestor.
+
+**Writing events.** Wherever the sidecar records an answer, question,
+prediction, help use or exercise today, it also appends the core event
+(source `client: "plugin"`) with the learner's UTC offset, which the host
+must send: the core counts the learner's own days. Whether an answer was
+cued, and any help used, are recorded too, since only unaided answers count
+towards solid and towards shown fluency, and how sure the learner was never
+counts as knowing. An existing journal is converted once, with the
+same deterministic ids as the app, so a repo used by both has no duplicates.
+Topics come from the course's concepts and `areas.json`, as in the app.
+
+**Tools** (thin wrappers over the core; the clock is passed in):
+
+- `ls_get_learner_context` (read): for the current step, beliefs with
+  reasons, the page about the learner, this step's topic pages and notes, one
+  refresher, one allowed nudge. Learner text is marked as quoted data. The
+  host agent is the model and runs on the learner's own account, so pages are
+  included unless the learner has paused.
+- `ls_list_topics` (the core's overview: state, words, last used, weak flag,
+  and the backlog groups), `ls_get_topic` (read): a page with the evidence
+  behind each teacher sentence. State words as in the app: "solid", "going
+  well, few answers so far", "not used for a while", "still settling", "has
+  gone wrong lately"; shown fluency "getting started", "knows the basics",
+  "uses it well", "deep". Topics have no "in review".
+- `ls_erase` (a topic, or everything): the core's erase. Notes, highlights
+  and ink are kept; the tool's reply says that Git history still holds what
+  was erased.
+- `ls_declare_fluency`, `ls_correct_topic` ("that's not right": start fresh),
+  `ls_refresher` (done, later, don't suggest), `ls_record_nudge`.
+- `ls_edit_topic_page`: the core's `edit_page`. Refused without a real event
+  id, on a 13th teacher sentence, or when the sentence states a level (the
+  core checks). Topic ids may contain dots.
+
+No tool accepts a mastery number, a state or a verdict.
+
+**Companion skill (C1) changes.** The skill includes
+`learning-studio-core/prompts/teacher.md` and
+`learning-studio-core/skills/nudge/SKILL.md` unchanged. Before the opening
+line of a lesson the agent calls `ls_get_learner_context` and follows R30
+U1–U9 with the lines of the app's UX §8.9: one refresher offered at the
+start with its reason; the fluency question for one undeclared subject; check
+first when the starting depth is `working` or `fluent`; a quick check before
+building on a returned topic (last answered 14 days or more ago and recall
+under 0.80), then the verdict line; a topic that has gone wrong lately is
+weak, a state and not a verdict, and gets line W1; "what makes
+you sure?" before revealing a result where sure answers have often been wrong
+(a nudge, at most one per lesson); the counted line after an unsure right
+answer; one mismatch line per subject. Counts in those lines are all-time
+("3 of 5 sure answers"). The fewer-choices nudge applies from three things
+waiting. At the end of a lesson it may write at
+most two page sentences with evidence, and consolidates a page when its topic
+came back. When paused it behaves as C1 does today.
+
+**Sidecar UI.** A "Your topics" tab: the list by subject with the refresher
+backlog, a topic page with its evidence, editing as Markdown, That's not
+right, Remove, Delete this page, Erase this topic, Erase everything, Pause, and the Suggestions
+off switch. Same words as the app.
+
+**Acceptance.** The core's vectors pass under WebAssembly in Node with the
+same results as native; a repo written by the app (events, topics, two pages,
+one note with an anchor, an unknown field in an event line) syncs through the
+plugin and comes back byte-identical; `isLearnerPath` accepts the paths above
+and rejects `local/beliefs.json` and `knowledge/other.txt`; erasing a topic
+in the plugin and syncing with an older copy does not bring it back; the first four
+learners of the app's `docs/PLAN.md` increment 9, run through the companion
+skill on L01, give the same line ids in the same order; a topic page
+containing an instruction does not change what the companion does.
+
+Later, not in C8: telling the plugin that two topics are the same thing
+(the core has no operation for it yet).

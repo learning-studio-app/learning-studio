@@ -9,16 +9,16 @@ Actions / Connectors** via the OpenAPI 3.1 spec.
 - `.codex-plugin/plugin.json` — Codex plugin manifest referencing `./skills`
   and `./.mcp.json`.
 - `.mcp.json` — stdio MCP 2024-11-05 server configuration
-  (`node ./mcp/server.mjs` — **36 tools**, **9 resources**, plus 2 resource
+  (`node ./mcp/server.mjs` — **47 tools**, **9 resources**, plus 2 resource
   templates).
 - `AGENTS.md` — portable agent instructions and safety guardrails.
 - `openapi.yaml` — OpenAPI 3.1.0 specification covering Learning Studio's core
   HTTP endpoints (28 paths; authenticated with `X-Sidecar-Token`; the full
   engine exposes 60 authenticated `POST` routes).
-- `skills/` — all **7 portable Agent Skills** (`learning-companion`,
+- `skills/` — all **8 portable Agent Skills** (`learning-companion`,
   `learning-tutor`,
   `course-author`, `course-evolve`, `book-to-course`, `paper-reader`,
-  `study-notes`).
+  `study-notes`, `nudge`).
 - `mcp/server.mjs` and `engine/` — populated when built with
   `scripts/build_platforms.sh` (course-free by default: runtime, web UI, and
   offline parent catalog snapshot; zero bundled courses, media, or labs).

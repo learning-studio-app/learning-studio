@@ -1,0 +1,540 @@
+{
+ "schema_version": 1,
+ "learner_id": "local",
+ "course_id": "fixture-llm-jax",
+ "course_version": "1",
+ "version": 6,
+ "created_at": "2027-02-01T09:00:00.000Z",
+ "updated_at": "2027-02-01T10:07:00.000Z",
+ "current": {
+  "lecture_id": "L01",
+  "segment_id": "L01.S02",
+  "media_id": null,
+  "media_time_s": null
+ },
+ "pace": {
+  "mode": "standard"
+ },
+ "lecture_progress": {
+  "L01": {
+   "status": "in_progress",
+   "segments_done": [
+    "L01.S01",
+    "L01.S02"
+   ],
+   "segments_visited": [
+    "L01.S01",
+    "L01.S02"
+   ],
+   "exercises": {},
+   "quizzes": {
+    "L01.Q01": {
+     "attempts": 2,
+     "correct": true,
+     "first_try": false,
+     "window_started_at": "2027-02-01T10:05:00.000Z",
+     "window_attempts": 1,
+     "window_wrong": 0,
+     "last_answer_index": 2,
+     "last_answer": 2,
+     "last_correct": true,
+     "answered_at": "2027-02-01T10:05:00.000Z",
+     "last_confidence": "high"
+    }
+   },
+   "overlay_added_min": 7,
+   "first_visited_at": "2027-02-01T09:03:00.000Z",
+   "last_visited_at": "2027-02-01T10:06:00.000Z"
+  },
+  "L02": {
+   "status": "not_started",
+   "segments_done": [],
+   "segments_visited": [],
+   "exercises": {},
+   "quizzes": {},
+   "overlay_added_min": 3
+  }
+ },
+ "concept_mastery": {
+  "autodiff.vjp_reverse_mode": {
+   "mastery": 0.4978,
+   "evidence_count": 2,
+   "consecutive_correct": 1,
+   "status": "developing",
+   "open_gap_ids": [],
+   "last_evidence_at": "2027-02-01T10:05:00.000Z"
+  },
+  "math.jacobian": {
+   "mastery": 0.21,
+   "evidence_count": 1,
+   "consecutive_correct": 0,
+   "status": "gap_open",
+   "open_gap_ids": [
+    "G-9a139bd97a"
+   ],
+   "last_evidence_at": "2027-02-01T09:02:00.000Z"
+  },
+  "math.chain_rule": {
+   "mastery": 0.255,
+   "evidence_count": 1,
+   "consecutive_correct": 0,
+   "status": "gap_open",
+   "open_gap_ids": [
+    "G-edd1ea1e51"
+   ],
+   "last_evidence_at": "2027-02-01T10:07:00.000Z"
+  }
+ },
+ "gaps": {
+  "G-9a139bd97a": {
+   "gap_id": "G-9a139bd97a",
+   "concept_id": "math.jacobian",
+   "status": "open",
+   "severity": "moderate",
+   "first_lecture_id": "L01",
+   "first_segment_id": "L01.S03",
+   "question_ids": [
+    "Q-mzl284lc-7bfeabb4"
+   ],
+   "op_ids": [
+    "OP-bb244ffc6b",
+    "OP-caa06b1195",
+    "OP-091821b946",
+    "OP-617a0aeb42"
+   ],
+   "op_refs": [
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-bb244ffc6b"
+    },
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-caa06b1195"
+    },
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-091821b946"
+    },
+    {
+     "lecture_id": "L02",
+     "op_id": "OP-617a0aeb42"
+    }
+   ],
+   "evidence": {
+    "Q-mzl284lc-7bfeabb4": {
+     "stage": "local",
+     "lecture_id": "L01",
+     "segment_id": "L01.S03",
+     "concept_id": "math.jacobian",
+     "t_lec": 2,
+     "t_q": 1,
+     "contrast_delta": 1,
+     "relation": "reviewed",
+     "depth": 1,
+     "probe": "definitional",
+     "probe_weight": 1,
+     "mastery_before": 0.3,
+     "gap_score": 0.7,
+     "severity": "moderate"
+    }
+   },
+   "opened_at": "2027-02-01T09:02:00.000Z",
+   "updated_at": "2027-02-01T09:02:00.000Z",
+   "resolved_at": null,
+   "reopened_count": 0
+  },
+  "G-edd1ea1e51": {
+   "gap_id": "G-edd1ea1e51",
+   "concept_id": "math.chain_rule",
+   "status": "open",
+   "severity": "minor",
+   "first_lecture_id": "L01",
+   "first_segment_id": "L01.S03",
+   "question_ids": [
+    "Q-mzl4jpuo-56794cb9"
+   ],
+   "op_ids": [
+    "OP-ec1029914d"
+   ],
+   "op_refs": [
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-ec1029914d"
+    }
+   ],
+   "evidence": {
+    "Q-mzl4jpuo-56794cb9": {
+     "stage": "local",
+     "lecture_id": "L01",
+     "segment_id": "L01.S03",
+     "concept_id": "math.chain_rule",
+     "t_lec": 2,
+     "t_q": 1,
+     "contrast_delta": 1,
+     "relation": "assumed",
+     "depth": 1,
+     "probe": "conceptual",
+     "probe_weight": 0.5,
+     "mastery_before": 0.3,
+     "gap_score": 0.35,
+     "severity": "minor"
+    }
+   },
+   "opened_at": "2027-02-01T10:07:00.000Z",
+   "updated_at": "2027-02-01T10:07:00.000Z",
+   "resolved_at": null,
+   "reopened_count": 0
+  }
+ },
+ "review_queue": [
+  {
+   "concept_id": "math.jacobian",
+   "due_lecture_id": "L02",
+   "gap_id": "G-9a139bd97a",
+   "op_id": "OP-617a0aeb42",
+   "kind": "add_warmup_review"
+  }
+ ],
+ "fsrs_cards": {
+  "L01:autodiff.vjp_reverse_mode:L01.Q01": {
+   "card_id": "L01:autodiff.vjp_reverse_mode:L01.Q01",
+   "concept_id": "autodiff.vjp_reverse_mode",
+   "quiz_id": "L01.Q01",
+   "stability": 0.95,
+   "difficulty": 6.7236,
+   "due_at": "2027-02-03T10:05:00.000Z",
+   "last_reviewed_at": "2027-02-01T10:05:00.000Z",
+   "reps": 2,
+   "lapses": 0,
+   "state": "review",
+   "lecture_id": "L01"
+  }
+ },
+ "probe_history": [],
+ "proposition_mastery": {},
+ "active_probe": null,
+ "counters": {
+  "next_event_seq": 12,
+  "next_op_seq": 6,
+  "next_gap_seq": 3,
+  "next_question_seq": 3
+ },
+ "questions": {
+  "Q-mzl284lc-7bfeabb4": {
+   "question_id": "Q-mzl284lc-7bfeabb4",
+   "kind": "question",
+   "series_id": "fixture-series",
+   "request_id": "00000000-0000-4000-8000-000000000002",
+   "request_hash": "adb484c390d77464",
+   "lecture_id": "L01",
+   "context": {
+    "lecture_id": "L01",
+    "segment_id": "L01.S03",
+    "media_id": null,
+    "media_time_s": null
+   },
+   "pin": {
+    "segment_id": "L01.S03"
+   },
+   "question_text": "what is a jacobian?",
+   "agent": "",
+   "objective": {
+    "objective_id": "L01.O2",
+    "text": "Relate the Jacobian to JVP (forward) and VJP (reverse); grad is one VJP."
+   },
+   "asked_at": "2027-02-01T09:02:00.000Z",
+   "status": "pending_tutor",
+   "local": {
+    "probe": "definitional",
+    "clear": true,
+    "actionable": true,
+    "record": {
+     "concept_id": "math.jacobian",
+     "t_lec": 2,
+     "t_q": 1,
+     "contrast_delta": 1,
+     "relation": "reviewed",
+     "depth": 1,
+     "probe": "definitional",
+     "probe_weight": 1,
+     "mastery_before": 0.3,
+     "gap_score": 0.7,
+     "severity": "moderate"
+    },
+    "title": "Jacobian matrix",
+    "confidence": 1,
+    "matched": "jacobian",
+    "candidates": [
+     {
+      "concept_id": "math.jacobian",
+      "title": "Jacobian matrix",
+      "t_q": 1,
+      "relation": "reviewed",
+      "contrast_delta": 1,
+      "severity": "moderate",
+      "gap_score": 0.7,
+      "confidence": 1,
+      "matched": "jacobian"
+     }
+    ],
+    "frontier_concept_ids": [],
+    "gap_id": "G-9a139bd97a",
+    "summary": "a remedial bridge for Jacobian matrix, 2 pop questions & a warm-up review in L02"
+   },
+   "tutor": null,
+   "evidence": {
+    "concept_id": "math.jacobian",
+    "mastery_before": 0.3,
+    "mastery_after": 0.21
+   },
+   "gap_id": "G-9a139bd97a",
+   "op_refs": [
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-bb244ffc6b",
+     "type": "insert_bridge_card",
+     "slot": "math.jacobian|L01|insert_bridge_card",
+     "action": "added"
+    },
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-caa06b1195",
+     "type": "insert_pop_question",
+     "slot": "math.jacobian|L01|insert_pop_question|math.jacobian.RQ1",
+     "action": "added"
+    },
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-091821b946",
+     "type": "insert_pop_question",
+     "slot": "math.jacobian|L01|insert_pop_question|math.jacobian.RQ2",
+     "action": "added"
+    },
+    {
+     "lecture_id": "L02",
+     "op_id": "OP-617a0aeb42",
+     "type": "add_warmup_review",
+     "slot": "math.jacobian|L02|add_warmup_review",
+     "action": "added"
+    }
+   ],
+   "proposal_sig": null,
+   "proposal_errors": null,
+   "observation_seq": 2
+  },
+  "Q-mzl4jpuo-56794cb9": {
+   "question_id": "Q-mzl4jpuo-56794cb9",
+   "kind": "question",
+   "series_id": "fixture-series",
+   "request_id": "00000000-0000-4000-8000-000000000004",
+   "request_hash": "8186dc2ad9e36201",
+   "lecture_id": "L01",
+   "context": {
+    "lecture_id": "L01",
+    "segment_id": "L01.S03",
+    "media_id": null,
+    "media_time_s": null
+   },
+   "pin": {
+    "segment_id": "L01.S03"
+   },
+   "question_text": "why is the chain rule applied in that order?",
+   "agent": "",
+   "objective": {
+    "objective_id": "L01.O2",
+    "text": "Relate the Jacobian to JVP (forward) and VJP (reverse); grad is one VJP."
+   },
+   "asked_at": "2027-02-01T10:07:00.000Z",
+   "status": "pending_tutor",
+   "local": {
+    "probe": "conceptual",
+    "clear": true,
+    "actionable": true,
+    "record": {
+     "concept_id": "math.chain_rule",
+     "t_lec": 2,
+     "t_q": 1,
+     "contrast_delta": 1,
+     "relation": "assumed",
+     "depth": 1,
+     "probe": "conceptual",
+     "probe_weight": 0.5,
+     "mastery_before": 0.3,
+     "gap_score": 0.35,
+     "severity": "minor"
+    },
+    "title": "Chain rule",
+    "confidence": 1,
+    "matched": "chain rule",
+    "candidates": [
+     {
+      "concept_id": "math.chain_rule",
+      "title": "Chain rule",
+      "t_q": 1,
+      "relation": "assumed",
+      "contrast_delta": 1,
+      "severity": "minor",
+      "gap_score": 0.35,
+      "confidence": 1,
+      "matched": "chain rule"
+     }
+    ],
+    "frontier_concept_ids": [],
+    "gap_id": "G-edd1ea1e51",
+    "summary": "1 pop question"
+   },
+   "tutor": null,
+   "evidence": {
+    "concept_id": "math.chain_rule",
+    "mastery_before": 0.3,
+    "mastery_after": 0.255
+   },
+   "gap_id": "G-edd1ea1e51",
+   "op_refs": [
+    {
+     "lecture_id": "L01",
+     "op_id": "OP-ec1029914d",
+     "type": "insert_pop_question",
+     "slot": "math.chain_rule|L01|insert_pop_question|math.chain_rule.RQ1",
+     "action": "added"
+    }
+   ],
+   "proposal_sig": null,
+   "proposal_errors": null,
+   "observation_seq": 6
+  }
+ },
+ "requests": {
+  "00000000-0000-4000-8000-000000000002": "Q-mzl284lc-7bfeabb4",
+  "00000000-0000-4000-8000-000000000004": "Q-mzl4jpuo-56794cb9"
+ },
+ "attempts": {
+  "00000000-0000-4000-8000-000000000001": {
+   "lecture_id": "L01",
+   "quiz_id": "L01.Q01",
+   "at": "2027-02-01T09:01:00.000Z",
+   "result": {
+    "correct": false,
+    "explanation": "m = 1, so one pullback with cotangent 1.",
+    "attempts": 1,
+    "counted": true,
+    "resolved_gap_ids": [],
+    "opened_gap_ids": [],
+    "fsrs_card": {
+     "card_id": "L01:autodiff.vjp_reverse_mode:L01.Q01",
+     "concept_id": "autodiff.vjp_reverse_mode",
+     "quiz_id": "L01.Q01",
+     "stability": 0.4026,
+     "difficulty": 7.1949,
+     "due_at": "2027-02-01T09:02:00.000Z",
+     "last_reviewed_at": "2027-02-01T09:01:00.000Z",
+     "reps": 1,
+     "lapses": 0,
+     "state": "learning",
+     "lecture_id": "L01"
+    },
+    "confidence": "high",
+    "misconception": true,
+    "high_confidence_misconception": true,
+    "correct_index": 2
+   }
+  },
+  "00000000-0000-4000-8000-000000000003": {
+   "lecture_id": "L01",
+   "quiz_id": "L01.Q01",
+   "at": "2027-02-01T10:05:00.000Z",
+   "result": {
+    "correct": true,
+    "explanation": "m = 1, so one pullback with cotangent 1.",
+    "attempts": 2,
+    "counted": true,
+    "resolved_gap_ids": [],
+    "opened_gap_ids": [],
+    "fsrs_card": {
+     "card_id": "L01:autodiff.vjp_reverse_mode:L01.Q01",
+     "concept_id": "autodiff.vjp_reverse_mode",
+     "quiz_id": "L01.Q01",
+     "stability": 0.95,
+     "difficulty": 6.7236,
+     "due_at": "2027-02-03T10:05:00.000Z",
+     "last_reviewed_at": "2027-02-01T10:05:00.000Z",
+     "reps": 2,
+     "lapses": 0,
+     "state": "review",
+     "lecture_id": "L01"
+    },
+    "confidence": "high",
+    "correct_index": 2
+   }
+  }
+ },
+ "changes": [
+  {
+   "version": 2,
+   "at": "2027-02-01T09:02:00.000Z",
+   "source": "local",
+   "kind": "gap",
+   "notify": true,
+   "question_id": "Q-mzl284lc-7bfeabb4",
+   "gap_id": "G-9a139bd97a",
+   "summary": "Learning Studio added a remedial bridge for Jacobian matrix, 2 pop questions & a warm-up review in L02 — tutor review pending"
+  },
+  {
+   "version": 6,
+   "at": "2027-02-01T10:07:00.000Z",
+   "source": "local",
+   "kind": "gap",
+   "notify": true,
+   "question_id": "Q-mzl4jpuo-56794cb9",
+   "gap_id": "G-edd1ea1e51",
+   "summary": "Learning Studio added 1 pop question — tutor review pending"
+  }
+ ],
+ "mastery_replay": {
+  "math.jacobian": [
+   {
+    "question_id": "Q-mzl284lc-7bfeabb4",
+    "seq": 2,
+    "at": "2027-02-01T09:02:00.000Z",
+    "target": 0,
+    "weight": 1,
+    "before": {
+     "mastery": 0.3,
+     "evidence_count": 0,
+     "consecutive_correct": 0,
+     "last_evidence_at": null
+    }
+   }
+  ],
+  "autodiff.vjp_reverse_mode": [
+   {
+    "seq": 4,
+    "at": "2027-02-01T10:05:00.000Z",
+    "target": 1,
+    "weight": 1,
+    "alpha": 0.405,
+    "before": {
+     "mastery": 0.156,
+     "evidence_count": 1,
+     "consecutive_correct": 0,
+     "last_evidence_at": "2027-02-01T09:01:00.000Z"
+    }
+   }
+  ],
+  "math.chain_rule": [
+   {
+    "question_id": "Q-mzl4jpuo-56794cb9",
+    "seq": 6,
+    "at": "2027-02-01T10:07:00.000Z",
+    "target": 0,
+    "weight": 0.5,
+    "before": {
+     "mastery": 0.3,
+     "evidence_count": 0,
+     "consecutive_correct": 0,
+     "last_evidence_at": null
+    }
+   }
+  ]
+ }
+}

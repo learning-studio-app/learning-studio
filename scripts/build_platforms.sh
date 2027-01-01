@@ -258,7 +258,7 @@ for f in \
   "$SIDECAR_DIR/main.mjs"; do
   [ -f "$f" ] || die "missing required source file: $f"
 done
-for d in "$SIDECAR_DIR/lib" "$SIDECAR_DIR/public"; do
+for d in "$SIDECAR_DIR/lib" "$SIDECAR_DIR/public" "$SIDECAR_DIR/vendor"; do
   [ -d "$d" ] || die "missing required source directory: $d"
 done
 if [ "$INCLUDE_COURSE" -eq 1 ]; then
@@ -284,8 +284,8 @@ SKILL_COUNT=0
 for s in $SKILL_NAMES; do SKILL_COUNT=$((SKILL_COUNT + 1)); done
 SKILL_LIST="$(printf '%s' "$SKILL_NAMES" | tr '\n' ' ')"
 SKILL_LIST="${SKILL_LIST% }"
-if [ "$SKILL_COUNT" -lt 7 ]; then
-  warn "found $SKILL_COUNT skill(s) in $SKILLS_SRC ($SKILL_LIST); expected 7 once all portable skills are present"
+if [ "$SKILL_COUNT" -lt 8 ]; then
+  warn "found $SKILL_COUNT skill(s) in $SKILLS_SRC ($SKILL_LIST); expected 8 once all portable skills are present"
 fi
 
 LAB_NAMES=""
@@ -300,7 +300,7 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/learning-studio-platforms.XXXXXX")"
 ENGINE_CACHE="$STAGE/_engine_cache"
 mkdir -p "$ENGINE_CACHE"
 cp "$SIDECAR_DIR/package.json" "$SIDECAR_DIR/main.mjs" "$ENGINE_CACHE/"
-for part in lib public catalog; do
+for part in lib public catalog vendor; do
   if [ -d "$SIDECAR_DIR/$part" ]; then
     cp -R "$SIDECAR_DIR/$part" "$ENGINE_CACHE/$part"
   fi

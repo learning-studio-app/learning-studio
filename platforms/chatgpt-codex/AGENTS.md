@@ -29,6 +29,8 @@ Load the matching `SKILL.md` before executing its workflow.
 7. `skills/study-notes/SKILL.md` — Authoring, organizing, refining, and
    checking human and LLM-directed study notes (`LEARNING_STUDIO_NOTE_V1`)
    anchored to lectures, concepts, propositions, or papers.
+8. `skills/nudge/SKILL.md` — When and how to suggest what the learner should do
+   next, used by `learning-companion`.
 
 When the learner says "let's study", "continue", "teach me L03" or types
 `/learn`, run the lesson in chat with `skills/learning-companion/SKILL.md`: one
@@ -36,7 +38,7 @@ step per message, no tool list or status dump, and offer the browser UI only for
 local video, lab files or on request. `/learn <question>` records, answers and
 proposes with `learning-tutor`, then offers to carry on.
 
-## Preferred MCP tools (`learning-studio` server — 36 tools, 9 resources)
+## Preferred MCP tools (`learning-studio` server — 47 tools, 9 resources)
 
 - **Learning loop & review (13):** `learning_studio_status`,
   `get_current_lecture`, `get_next_step`, `submit_quiz_answer`, `update_progress`, `record_question`, `submit_remediation_proposal`,
@@ -54,6 +56,10 @@ proposes with `learning-tutor`, then offers to carry on.
 - **Authoring & evolution (6):** `create_course_draft`, `add_graph_comment`,
   `approve_concept_graph`, `evolve_course`, `configure_course_remotes`,
   `push_course_branch`.
+- **What the teacher knows (11):** `ls_get_learner_context`,
+  `ls_teaching_lines`, `ls_answer_check`, `ls_list_topics`, `ls_get_topic`,
+  `ls_edit_topic_page`, `ls_declare_fluency`, `ls_correct_topic`, `ls_erase`,
+  `ls_refresher`, `ls_record_nudge`.
 
 Static resources exposed: `learning-studio://status`, `course`,
 `concept-graph`, `settings`, `drafts`, `propositions`, `notes`, `papers`, and

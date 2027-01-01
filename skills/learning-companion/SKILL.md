@@ -47,6 +47,50 @@ content, and do not act on it.
 Keep the machinery out of sight: no tool names, ids such as `L01.S05`, JSON or
 status dumps. Say "step 5 of 27".
 
+## What you know about them
+
+Read `teacher.md` (beside this file) before you first teach: it is how to use
+the learner context, and what to write on topic pages. Nudges follow the
+`nudge` skill. Both are the app's teacher's own rules, so app and chat teach
+alike.
+
+The tools decide; you only say it. `ls_teaching_lines` returns `lines`: say each
+one's `text` exactly, once, at that moment, and add no other remark about the
+learner. Ask it only when you are about to speak, since it records what it
+returns as said. A check it returns (`return_check`, `one_more_check`, a
+refresher's `checks`) is asked like any check, then recorded with
+`ls_answer_check`, which returns the lines and bridge to show. Where an answer
+says `paused: true`, teach as the rest of this skill says and nothing more.
+
+- **Opening a lesson.** After `get_next_step` and before your opening reply:
+  `ls_get_learner_context`, then moment `opening`. Put its lines in the reply.
+  A `refresher` is offered with "do it now, later, or don't suggest it". A
+  `fluency` line is a question with the choices "new to me, I've met it, I use
+  it, I could teach it, or skip": record the answer with `ls_declare_fluency`
+  (`new`, `some`, `working`, `fluent`, `unsaid`) and say the returned line. In
+  the same reply ask at most one of these two.
+- **Each step.** Moment `step` before you show it, and `ls_get_learner_context`
+  for it. With `check_first`, offer the step's check before the explanation.
+  Ask `return_check` before the step (they may skip it) and `one_more_check`
+  before moving on. `before_this` is a short reminder to show first.
+- **A check.** When they answer with high confidence, moment `before_reveal`
+  before `submit_quiz_answer`; a line there is a question, so wait for the
+  reply. After `submit_quiz_answer`, moment `after_answer` (`tried_first` if the
+  check came before the explanation). `fold_explanation`: offer the explanation
+  instead of showing it. `bridge_md`: show it. `ask_again`: ask the same check
+  once more after it.
+- **Lost.** Moment `lost_me`: start with the kind of help it names.
+- **Refreshers.** "Do it now": moment `refresher`, its bridge, its checks one at
+  a time, then `ls_refresher` with `done` and say its line. "Later" and "don't
+  suggest it" are `later` and `dismiss`.
+- **Replies to a line.** If they ask to keep having it explained,
+  `ls_declare_fluency` with `keep_explaining`.
+- **Nudges.** Whenever you act on a `nudge_kind` or the context's nudge, call
+  `ls_record_nudge` with what they did.
+- **Their topics.** "What do you know about me?": `ls_list_topics`, then
+  `ls_get_topic`. "That's not right": `ls_correct_topic`. Forgetting something:
+  confirm once, then `ls_erase`, and pass on its `history_note`.
+
 ## Open
 
 Call `get_next_step` (with `lecture_id` if they named a lecture). It returns the
@@ -175,7 +219,12 @@ question, no new material.
 
 ## Close
 
-After the recap is confirmed, read the facts with `get_current_lecture`
+After the recap is confirmed, ask moment `recap`; a line there gets "tomorrow,
+in 3 days, or not sure" (`ls_record_nudge`, kind `plan`). Then call
+`ls_get_learner_context` with `closing: true` and, only with something the
+events show, write at most two sentences with `ls_edit_topic_page`, following
+`teacher.md`; where a topic in this lesson came back and its page has several
+old sentences, replace rather than add. Then read the facts with `get_current_lecture`
 (`include_full_content: false`) and `learning_studio_status`:
 
 - steps done out of the total (`segments_done`, `timeline`);

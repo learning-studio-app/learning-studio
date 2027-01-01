@@ -4,7 +4,7 @@
 #
 #   bash package_portable.sh [--out DIR] [--include-bundled-course]
 #       Writes learning-studio-portable-<version>.tar.gz: a lightweight,
-#       course-free plugin bundle (sidecar UI, 7 portable skills, MCP server,
+#       course-free plugin bundle (sidecar UI, 8 portable skills, MCP server,
 #       parent catalog snapshot, install.sh) that unpacks anywhere and installs
 #       with `bash learning-studio/install.sh`. Courses live in their own Git
 #       repositories and are mounted as submodules. Pass
@@ -312,7 +312,7 @@ for required in \
   "$SIDECAR_REL/catalog/catalog.json"; do
   [ -f "$SCRIPT_DIR/$required" ] || die "incomplete source tree: missing $required"
 done
-for required in skills "$SIDECAR_REL/lib" "$SIDECAR_REL/public"; do
+for required in skills "$SIDECAR_REL/lib" "$SIDECAR_REL/public" "$SIDECAR_REL/vendor"; do
   [ -d "$SCRIPT_DIR/$required" ] || die "incomplete source tree: missing $required/"
 done
 SOURCE_ROOT="$SCRIPT_DIR"
@@ -506,7 +506,7 @@ if [ "$MAKE_TARBALL" -eq 1 ]; then
   fi
   cp "$SCRIPT_DIR/$SIDECAR_REL/sidecar.json" "$SCRIPT_DIR/$SIDECAR_REL/package.json" \
     "$SCRIPT_DIR/$SIDECAR_REL/main.mjs" "$ROOT/$SIDECAR_REL/"
-  for part in lib public catalog test; do
+  for part in lib public catalog vendor test; do
     if [ -d "$SCRIPT_DIR/$SIDECAR_REL/$part" ]; then
       cp -R "$SCRIPT_DIR/$SIDECAR_REL/$part" "$ROOT/$SIDECAR_REL/$part"
     fi
@@ -752,7 +752,7 @@ if [ -n "$MCP_EXPORT" ]; then
   mkdir -p "$MCP_DIR/mcp" "$MCP_DIR/engine"
   cp "$MCP_SRC" "$MCP_DIR/mcp/server.mjs"
   cp "$SCRIPT_DIR/$SIDECAR_REL/package.json" "$SCRIPT_DIR/$SIDECAR_REL/main.mjs" "$MCP_DIR/engine/"
-  for part in lib public catalog; do
+  for part in lib public catalog vendor; do
     if [ -d "$SCRIPT_DIR/$SIDECAR_REL/$part" ]; then
       cp -R "$SCRIPT_DIR/$SIDECAR_REL/$part" "$MCP_DIR/engine/$part"
     fi

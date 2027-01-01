@@ -12,10 +12,10 @@ Zero-dependency, **course-free** VS Code extension integrating:
   - `Learning Studio: Open Settings`
 - **MCP server definition provider** (`learningStudio.mcp`) exposing the
   bundled zero-dependency stdio MCP 2024-11-05 server (`mcp/server.mjs` —
-  **36 tools**, **9 resources**, plus 2 resource templates).
-- **7 portable Agent Skills** (`skills/`): `learning-companion`,
+  **47 tools**, **9 resources**, plus 2 resource templates).
+- **8 portable Agent Skills** (`skills/`): `learning-companion`,
   `learning-tutor`, `course-author`,
-  `course-evolve`, `book-to-course`, `paper-reader`, and `study-notes`.
+  `course-evolve`, `book-to-course`, `paper-reader`, `study-notes`, and `nudge`.
 - **`@learning-studio` chat participant** with `/status`, `/ask`, `/create`,
   `/evolve`, and `/open`.
 - **Settings**:

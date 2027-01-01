@@ -19,10 +19,10 @@ const html = present ? readFileSync(join(PUBLIC, 'index.html'), 'utf8') : '';
 const app = present ? readFileSync(join(PUBLIC, 'app.js'), 'utf8') : '';
 const css = present ? readFileSync(join(PUBLIC, 'styles.css'), 'utf8') : '';
 
-test('four destinations: Lecture, Gaps & Roadmap, Papers, Explore', { skip }, () => {
+test('five destinations: Lecture, Gaps & Roadmap, Papers, Explore, Your topics', { skip }, () => {
   const tabs = [...html.matchAll(/role="tab" data-layout="([a-z]+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(tabs, [['lecture', 'Lecture'], ['gaps', 'Gaps &amp; Roadmap'], ['papers', 'Papers'], ['explore', 'Explore']]);
-  assert.match(app, /const LAYOUTS = \['lecture', 'gaps', 'papers', 'explore'\];/);
+  assert.deepEqual(tabs, [['lecture', 'Lecture'], ['gaps', 'Gaps &amp; Roadmap'], ['papers', 'Papers'], ['explore', 'Explore'], ['topics', 'Your topics']]);
+  assert.match(app, /const LAYOUTS = \['lecture', 'gaps', 'papers', 'explore', 'topics'\];/);
   assert.match(app, /tab\('catalog', 'Course Catalog'\), tab\('graph', 'Concept Map'\)/);
   for (const gone of ['Cinema Focus', 'Deep Reading', 'data-layout="cinema"', 'data-layout="deep"']) {
     assert.ok(!html.includes(gone) && !app.includes(gone) && !css.includes(gone), gone);
@@ -108,4 +108,14 @@ test('a11y, contrast, reflow, and reduced-motion contracts hold in shipped asset
   assert.match(app, /resumeStepButton\('btn btn-small btn-primary', 'cg-resume'\)/);
   assert.match(app, /resumeStepButton\('btn', 'insp-resume'\)/);
   assert.ok(!app.includes('delete-unreadable-note'), 'never wire /api/notes/delete on synthetic unreadable note IDs');
+});
+
+test('Your topics: the app’s words, the knowledge routes, and no second ask', { skip }, () => {
+  for (const words of ["'Pause'", 'That\\u2019s not right', "'Start fresh on this'", "'Remove'", "'Delete this page'",
+    'Erase this topic\\u2026', 'Erase everything my teacher knows\\u2026', "toggle('Suggestions'", 'Refreshers · ', "'Why I think so'"]) {
+    assert.ok(app.includes(words), words);
+  }
+  for (const route of ['overview', 'refreshers', "'topic'", 'topic/save', 'topic/remove_sentence', 'topic/delete_page', 'topic/correct', "'erase'", "'declare'", "'refresher'", "'settings'"]) {
+    assert.ok(app.includes(route), route);
+  }
 });

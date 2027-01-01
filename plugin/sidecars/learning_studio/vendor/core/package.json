@@ -1,0 +1,7 @@
+{
+  "name": "learning-studio-core",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.mjs" } }
+}

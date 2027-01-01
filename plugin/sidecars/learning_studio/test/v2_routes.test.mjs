@@ -780,7 +780,7 @@ test('workspace.learnerContext includes remediating gaps; effectivePersonaFragme
   assert.deepEqual(ids, ['G-open', 'G-rem']);
 });
 
-test('zero-course 1-commit bootstrap restores from remote; touched zero-course rejects diverged', { skip: skipGit }, async () => {
+test('zero-course 1-commit bootstrap restores from remote; touched zero-course merges', { skip: skipGit }, async () => {
   const remote = join(tempDir('ls-v2-zero-remote-'), 'private.git');
   git(tmpdir(), 'init', '--bare', '-b', 'main', remote);
 
@@ -805,13 +805,12 @@ test('zero-course 1-commit bootstrap restores from remote; touched zero-course r
   assert.equal(devB.w.notes.list().total, 1);
   assert.ok(devB.w.standalonePropositions.get('P-zero-restore'));
 
-  // Device C: zero-course workspace with its own note must NOT be overwritten (409 diverged).
+  // Device C: zero-course workspace with its own note is merged, not overwritten.
   const devC = boot({ bundle: null });
   devC.w.notes.create({ title: 'Local only', body_md: 'Keep me.' });
   git(devC.repo, 'remote', 'add', 'origin', remote);
-  const headC = git(devC.repo, 'rev-parse', 'HEAD');
-  await assert.rejects(() => devC.w.repo.sync({ push: false }), (e) => e.status === 409 && e.code === 'diverged');
-  assert.equal(git(devC.repo, 'rev-parse', 'HEAD'), headC);
+  await devC.w.repo.sync({ push: false });
+  assert.equal(devC.w.notes.list().total, 2);
 });
 
 test('COPYRIGHT.md copies are byte-identical and match dynamic paper count from source_catalog.json', (t) => {

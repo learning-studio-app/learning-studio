@@ -1106,6 +1106,8 @@
     S.scroll.clear(); S.later.clear(); S.flash.clear();
     if ($('reply-text')) $('reply-text').value = '';
     if (voice) voice.end();
+    Y = emptyTopics();
+    if ($('topics-dialog').open) $('topics-dialog').close();
     stopPlayer();
     dropBlobs();
     for (const d of [$('detail-dialog'), $('lecture-dialog'), $('materials-dialog')]) if (d.open) d.close();
@@ -1129,9 +1131,482 @@
   }
 
   // ---------------------------------------------------------------------
+  // Your topics: what the teacher knows (spec 05 §7). The words are the app's.
+  // ---------------------------------------------------------------------
+  const TOPIC_LEVELS = { unsaid: 'Not said', new: 'New to me', some: 'I\u2019ve met it', working: 'I use it', fluent: 'I could teach it' };
+  const TOPIC_SHOWN = { new: 'getting started', some: 'knows the basics', working: 'uses it well', fluent: 'deep' };
+  const TOPICS_EMPTY = 'I don\u2019t know anything about you yet. After a few checks this will say what I\u2019ve seen, and you can tell me where you\u2019re starting from.';
+  const TOPICS_PAUSED = 'Paused. I\u2019m teaching every lesson the same way for everyone and not adding here. Your progress and reviews continue.';
+  const ABOUT_ME = 'about-me';
+  const ABOUT_PROMPT = 'Tell me anything that would help me teach you: what you do, what you already know, how much time you have.';
+  const MIX_UP = 'has caught you more than once';
+  const emptyTopics = () => ({ data: null, groups: null, suggestions: true, failed: false, view: 'list', id: null, page: null, edit: null, run: null, why: false, open: new Set(), removing: new Set(), notStarted: false, doneOpen: false, token: 0 });
+  let Y = emptyTopics();
+
+  function topicsApi(path, body = {}) {
+    return api(`/api/knowledge/${path}`, {
+      ...body,
+      ...(S.seriesId ? { series_id: S.seriesId } : {}),
+      utc_offset_minutes: -new Date().getTimezoneOffset(),
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    });
+  }
+  /** A write whose failure is said once, in the app's words. Null when it did not happen. */
+  async function topicsWrite(path, body, failed = 'That could not be saved.') {
+    const held = Y;
+    try {
+      const res = await topicsApi(path, body);
+      return held === Y ? res : null;
+    } catch (e) {
+      if (e.code === 'series_changed' || e.code === 'stale_version') await sync({ force: true });
+      toast(e.body && e.body.detail ? `${failed} ${e.body.detail}` : failed);
+      return null;
+    }
+  }
+  const dayText = (iso) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()}`;
+  };
+  const dots = (list) => list.filter(Boolean).join(' · ');
+  const tButton = (label, fk, onclick, cls = '', extra = {}) =>
+    h('button', { type: 'button', class: `btn${cls ? ` ${cls}` : ''}`, dataset: { fk }, onclick, ...extra }, label);
+
+  /** Reads the list again, and the open page unless it is being written. */
+  async function openTopics() {
+    const held = Y;
+    const token = (held.token += 1);
+    try {
+      const [data, groups] = await Promise.all([topicsApi('overview'), topicsApi('refreshers')]);
+      if (held !== Y || token !== Y.token) return;
+      Y.data = data; Y.groups = groups; Y.failed = false;
+    } catch {
+      if (held !== Y || token !== Y.token) return;
+      Y.failed = true;
+    }
+    if (Y.view === 'topic' && !Y.edit) await loadTopic();
+    else renderTopics();
+  }
+  async function loadTopic() {
+    const held = Y;
+    const id = Y.id;
+    let page = null;
+    try { page = await topicsApi('topic', { topic_id: id }); } catch (e) {
+      if (held !== Y || id !== Y.id) return;
+      if (e.code === 'unknown_topic') { Y.view = 'list'; Y.id = null; } else toast('This page could not be loaded.');
+    }
+    if (held !== Y || id !== Y.id) return;
+    Y.page = page;
+    renderTopics();
+  }
+  function discardEdit() {
+    if (Y.edit && Y.edit.text !== Y.edit.base && !window.confirm('Discard what you wrote?')) return false;
+    Y.edit = null;
+    return true;
+  }
+  async function showTopic(id) {
+    if (Y.view === 'topic' && Y.id === id) return;
+    if (!discardEdit()) return;
+    Y.view = 'topic'; Y.id = id; Y.page = null; Y.why = false; Y.open.clear(); Y.run = null;
+    renderTopics();
+    await loadTopic();
+    const title = $('topic-title');
+    if (title) title.focus();
+  }
+  function showTopicsList(view = 'list') {
+    if (!discardEdit()) return;
+    const from = Y.id;
+    Y.view = view; Y.id = null; Y.page = null; Y.run = null;
+    renderTopics();
+    const back = $('topics').querySelector(view === 'backlog' ? '#backlog-title' : `[data-fk="topic-${from}"]`);
+    if (back) back.focus();
+  }
+
+  function renderTopics() {
+    const panel = $('topics');
+    const active = document.activeElement;
+    const fk = active && panel.contains(active) && active.dataset ? active.dataset.fk : null;
+    const scroll = panel.querySelector('.topics-list');
+    const top = scroll ? scroll.scrollTop : 0;
+    clear(panel);
+    const data = Y.data;
+    const beside = Y.view === 'list' ? h('p', { class: 'topics-hint muted' }, 'Choose a topic to read what I\u2019ve seen.')
+      : Y.view === 'backlog' ? backlogNode() : Y.view === 'run' ? runNode() : topicNode();
+    add(panel, h('div', { class: 'topics-inner', dataset: { view: Y.view } },
+      h('div', { class: 'topics-list' },
+        h('div', { class: 'topics-head' },
+          h('h1', null, 'Your topics'),
+          data ? toggle('Pause', 'topics-pause', data.paused, setTopicsPaused) : null),
+        !data ? h('p', { class: 'muted' }, Y.failed ? 'This could not be loaded.' : 'Loading\u2026') : topicList(data),
+        Y.failed ? tButton('Try again', 'topics-retry', () => openTopics(), 'btn-small') : null),
+      h('div', { class: 'topics-page' }, beside)));
+    panel.querySelector('.topics-list').scrollTop = top;
+    if (fk) {
+      const again = [...panel.querySelectorAll('[data-fk]')].find((el) => el.dataset.fk === fk);
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+  function toggle(label, fk, on, change) {
+    return h('label', { class: 'topics-switch' },
+      h('input', { type: 'checkbox', role: 'switch', dataset: { fk }, checked: on, onchange: (e) => change(e.target.checked) }),
+      h('span', null, label));
+  }
+  async function setTopicsPaused(paused) {
+    await topicsWrite('settings', { paused });
+    await openTopics();
+  }
+  function topicRow(fk, selected, onclick, ...lines) {
+    return h('li', null, h('button', { type: 'button', class: 'topic-row', dataset: { fk }, 'aria-current': selected ? 'true' : null, onclick },
+      h('span', { class: 'topic-lines' }, lines), h('span', { class: 'topic-go', 'aria-hidden': 'true' }, '\u203a')));
+  }
+  function topicList(data) {
+    const empty = !data.subjects.length && !data.about_me;
+    const about = () => showTopic(ABOUT_ME);
+    return [
+      data.paused ? h('p', { class: 'topics-note', role: 'status' }, TOPICS_PAUSED) : null,
+      empty ? [h('p', null, TOPICS_EMPTY), tButton('Tell me what you already know', 'topics-tell', about, 'btn-primary')] : null,
+      h('ul', { class: 'topic-rows' },
+        topicRow(`topic-${ABOUT_ME}`, Y.id === ABOUT_ME, about, h('strong', null, 'About you'),
+          data.about_me ? h('span', { class: 'muted' }, `"${data.about_me}"`) : null),
+        data.refreshers.waiting ? topicRow('topics-refreshers', Y.view === 'backlog', () => showTopicsList('backlog'),
+          h('strong', null, `Refreshers · ${data.refreshers.waiting}`),
+          data.refreshers.next ? h('span', { class: 'muted' }, `next: ${data.refreshers.next}`) : null) : null),
+      data.subjects.map(subjectNode),
+      data.not_started.length ? h('details', {
+        class: 'topics-more', open: Y.notStarted, ontoggle: (e) => { Y.notStarted = e.target.open; },
+      }, h('summary', { dataset: { fk: 'topics-notstarted' } }, `Not started · ${data.not_started.length}`),
+        h('ul', { class: 'topic-rows' }, data.not_started.map((t) =>
+          topicRow(`topic-${t.topic_id}`, Y.id === t.topic_id, () => showTopic(t.topic_id), h('span', null, t.name))))) : null,
+      h('div', { class: 'topics-foot' },
+        toggle('Suggestions', 'topics-suggestions', data.suggestions, async (on) => { await topicsWrite('settings', { suggestions: on }); await openTopics(); }),
+        h('p', { class: 'muted' }, 'A nudge now and then, with its reason. At most one per lesson.'),
+        empty ? null : tButton('Erase everything my teacher knows\u2026', 'topics-erase-all', eraseEverything, 'btn-small btn-danger')),
+    ];
+  }
+  function subjectNode(s) {
+    const shown = TOPIC_SHOWN[s.shown] ? `Shown so far: ${TOPIC_SHOWN[s.shown]}` : 'Not enough answers yet';
+    const select = h('select', {
+      dataset: { fk: `declare-${s.area_id}` }, 'aria-label': `What you know about ${s.title}`,
+      onchange: async (e) => {
+        const res = await topicsWrite('declare', { area_id: s.area_id, level: e.target.value }, 'Your answer could not be saved.');
+        if (res && res.line) toast(res.line.text);
+        await openTopics();
+      },
+    }, Object.entries(TOPIC_LEVELS).map(([value, words]) =>
+      h('option', { value, selected: value === s.declared }, value === 'unsaid' || value !== s.declared ? words : `You said: ${words}`)));
+    return h('section', { class: 'topics-subject' },
+      h('h2', null, s.title),
+      h('div', { class: 'topics-fluency' }, select,
+        s.shown_reason ? h('details', null, h('summary', { title: 'What this rests on' }, shown), h('p', { class: 'muted' }, s.shown_reason))
+          : h('span', { class: 'muted' }, shown)),
+      s.pace_text ? h('p', { class: 'muted' }, s.pace_text) : null,
+      h('ul', { class: 'topic-rows' }, s.topics.map((t) => {
+        const when = dots([t.last_used && `last used ${t.last_used}`, t.expected_text]);
+        return topicRow(`topic-${t.topic_id}`, Y.id === t.topic_id, () => showTopic(t.topic_id),
+          h('span', { class: 'topic-name' }, t.name),
+          h('span', { class: t.weak ? 'topic-state is-weak' : 'topic-state' }, dots([t.state_words, t.mix_up && MIX_UP, t.corrected_today && 'Corrected today'])),
+          when ? h('span', { class: 'muted' }, when) : null,
+          t.courses.length > 1 ? h('span', { class: 'muted' }, t.courses.join(' · ')) : null);
+      })));
+  }
+  const paneHead = (title, id, ...actions) => h('div', { class: 'topics-pane-head' },
+    tButton('Back', 'topics-back', () => showTopicsList(), 'btn-small btn-ghost topics-back'),
+    h('h2', { id, tabindex: '-1' }, title), actions);
+
+  function evidenceNode(e) {
+    return h('li', { class: 'evidence' },
+      h('span', null, e.text),
+      h('span', { class: 'muted' }, dots([dayText(e.at), e.lecture_id,
+        typeof e.correct === 'boolean' && (e.correct ? 'right' : 'wrong'), e.confidence && `marked ${e.confidence} confidence`])),
+      e.reasoning ? h('span', { class: 'muted' }, `You said: ${e.reasoning}`) : null);
+  }
+  function footnoteText(evidence) {
+    const uniq = (list) => [...new Set(list.filter(Boolean))];
+    return dots([uniq(evidence.map((e) => dayText(e.at))).join(' and '), uniq(evidence.map((e) => e.lecture_id)).join(', '),
+      `${evidence.length} answer${evidence.length === 1 ? '' : 's'}`]);
+  }
+  const sentenceKey = (id, s) => `${id}\n${s.section}\n${s.text}`;
+
+  function topicNode() {
+    const p = Y.page;
+    if (!p) return h('p', { class: 'muted' }, 'Loading\u2026');
+    const about = p.topic_id === ABOUT_ME;
+    const title = about ? 'About you' : p.title;
+    if (Y.edit) return editorNode(title, about);
+    const header = dots([p.area_title.toLowerCase(), p.courses.join(', ')]);
+    const next = p.expected_text && p.expected_text.startsWith('refresher') ? `expected to need a ${p.expected_text}` : p.expected_text;
+    const state = dots([p.state_words, p.mix_up && MIX_UP, p.last_used && `last used ${p.last_used}`, next]);
+    const blank = about && p.blocks.every((b) => b.kind !== 'teacher' && !(b.markdown || '').trim());
+    const notes = p.blocks.filter((b) => b.kind === 'teacher' && b.sentence.evidence.length && !Y.removing.has(sentenceKey(p.topic_id, b.sentence)));
+    return h('article', { class: 'topic-view' },
+      paneHead(title, 'topic-title',
+        tButton('Edit', 'topic-edit', startEdit, 'btn-small', { 'aria-label': 'Edit the page' })),
+      header ? h('p', { class: 'muted' }, header) : null,
+      state ? h('p', { class: 'topic-standing' }, state) : null,
+      about ? null : h('div', { class: 'topics-actions' },
+        p.refresher ? tButton(`Refresh · ${p.refresher.minutes} min`, 'topic-refresh', () => startRefresher(p.refresher), 'btn-primary') : null,
+        tButton('That\u2019s not right', 'topic-notright', notRight)),
+      p.why.length ? h('details', { class: 'topics-more', open: Y.why, ontoggle: (e) => { Y.why = e.target.open; } },
+        h('summary', { dataset: { fk: 'topic-why' } }, 'Why I think so'),
+        p.why.map((r) => h('div', { class: 'topic-reason' }, h('p', null, r.text), h('ul', { class: 'evidence-list' }, r.evidence.map(evidenceNode))))) : null,
+      blank ? [h('p', null, ABOUT_PROMPT), tButton('Write', 'topic-write', startEdit, 'btn-primary')] : null,
+      p.blocks.map((b) => blockNode(p, b, about)),
+      notes.length ? h('ul', { class: 'footnotes' }, notes.map((b) => h('li', null, h('button', {
+        type: 'button', dataset: { fk: `note-${b.sentence.number}` }, 'aria-expanded': String(Y.open.has(b.sentence.number)),
+        onclick: () => toggleEvidence(b.sentence.number),
+      }, `${superscript(b.sentence.number)} ${footnoteText(b.sentence.evidence)}`)))) : null,
+      h('div', { class: 'topics-actions topics-danger' },
+        p.exists ? tButton('Delete this page', 'topic-delete', deletePage, 'btn-small') : null,
+        about ? null : tButton('Erase this topic\u2026', 'topic-erase', eraseTopic, 'btn-small btn-danger'),
+        tButton('Copy as Markdown', 'topic-copy', async () => {
+          try { await navigator.clipboard.writeText(p.text); toast('Copied.'); } catch { toast('The page could not be copied.'); }
+        }, 'btn-small btn-ghost')));
+  }
+  const superscript = (n) => String(n).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+  function toggleEvidence(number) {
+    if (!Y.open.delete(number)) Y.open.add(number);
+    renderTopics();
+  }
+  function blockNode(p, b, about) {
+    if (b.kind === 'markdown') return md(b.markdown, 'prose');
+    if (b.kind === 'both_kept') return h('p', { class: 'muted' }, 'Both kept. Delete the one you don\u2019t want.');
+    const s = b.sentence;
+    if (Y.removing.has(sentenceKey(p.topic_id, s))) return null;
+    const open = Y.open.has(s.number);
+    return h('div', { class: 'teacher-sentence' },
+      h('button', {
+        type: 'button', class: 'sentence-words', dataset: { fk: `sentence-${s.number}` }, 'aria-expanded': String(open),
+        'aria-label': `Teacher\u2019s note, ${s.text}, evidence: ${s.evidence.length} answer${s.evidence.length === 1 ? '' : 's'}`,
+        onclick: () => toggleEvidence(s.number),
+      }, inline(s.text, h('span')), h('sup', null, superscript(s.number))),
+      open ? h('ul', { class: 'evidence-list' }, s.evidence.map(evidenceNode)) : null,
+      h('div', { class: 'topics-actions' },
+        tButton('Remove', `remove-${s.number}`, () => removeSentence(p.topic_id, s), 'btn-small btn-ghost'),
+        about ? null : tButton('That\u2019s not right', `notright-${s.number}`, notRight, 'btn-small btn-ghost')));
+  }
+
+  /** Gone from the screen at once; removed once the five seconds of Undo are over. */
+  function removeSentence(topicId, s) {
+    const held = Y;
+    const key = sentenceKey(topicId, s);
+    held.removing.add(key);
+    renderTopics();
+    const undo = () => { held.removing.delete(key); if (held === Y) renderTopics(); };
+    const timer = window.setTimeout(async () => {
+      note.remove();
+      if (held !== Y) return;
+      const page = await topicsWrite('topic/remove_sentence', { topic_id: topicId, section: s.section, text: s.text }, 'The sentence could not be removed.');
+      held.removing.delete(key);
+      if (held !== Y) return;
+      if (page && Y.id === topicId && !Y.edit) Y.page = page;
+      renderTopics();
+    }, 5000);
+    const note = h('div', { class: 'toast' }, h('span', { class: 'glyph', 'aria-hidden': 'true' }), h('span', null, 'Removed.'),
+      h('span', { class: 'toast-actions' }, h('button', {
+        type: 'button', dataset: { fk: 'topics-undo' }, onclick: () => { window.clearTimeout(timer); note.remove(); undo(); },
+      }, 'Undo')));
+    add($('toasts'), note);
+  }
+
+  function startEdit() {
+    Y.edit = { base: Y.page.text, text: Y.page.text, preview: false, saving: false };
+    renderTopics();
+    const field = $('topic-source');
+    if (field) field.focus();
+  }
+  const pageBody = (source) => source.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').replace(/<!--[\s\S]*?-->/g, '')
+    // The sources under a teacher sentence are for the file, not the preview.
+    .replace(/^\[\^[^\]]+\]:.*$/gm, '').replace(/\[\^[^\]]+\]/g, '');
+  function editorNode(title, about) {
+    const e = Y.edit;
+    const preview = h('div', { class: 'topic-preview', role: 'region', 'aria-label': 'Preview' }, md(pageBody(e.text), 'prose'));
+    const field = h('textarea', {
+      id: 'topic-source', dataset: { fk: 'topic-source' }, 'aria-label': `${title} as Markdown`, spellcheck: 'true',
+      placeholder: about ? ABOUT_PROMPT : null,
+      oninput: (event) => { e.text = event.target.value; clear(preview); add(preview, md(pageBody(e.text), 'prose')); },
+    });
+    field.value = e.text;
+    return h('article', { class: 'topic-view', dataset: { preview: String(e.preview) } },
+      paneHead(title, 'topic-title'),
+      h('div', { class: 'topics-actions' },
+        tButton('Done', 'edit-done', saveEdit, 'btn-primary', { disabled: e.saving }),
+        tButton('Cancel', 'edit-cancel', () => { if (discardEdit()) renderTopics(); }),
+        tButton(e.preview ? 'Keep writing' : 'Preview', 'edit-preview', () => { e.preview = !e.preview; renderTopics(); }, 'topics-preview-toggle')),
+      h('p', { class: 'muted' }, 'Write anything. If you change one of my sentences it becomes yours, and I\u2019ll stop updating it.'),
+      h('div', { class: 'topic-editor' }, field, preview));
+  }
+  async function saveEdit() {
+    const e = Y.edit;
+    const id = Y.id;
+    if (e.saving) return;
+    if (e.text === e.base) { Y.edit = null; renderTopics(); return; }
+    e.saving = true;
+    const page = await topicsWrite('topic/save', { topic_id: id, base: e.base, text: e.text }, 'The page could not be saved.');
+    e.saving = false;
+    if (!page || Y.edit !== e) { renderTopics(); return; }
+    Y.edit = null; Y.page = page;
+    await openTopics();
+  }
+
+  /** A question with its choices, in the sheet other details use. */
+  function topicsSheet(title, body, actions) {
+    const dialog = $('topics-dialog');
+    const close = () => dialog.close();
+    add(clear(dialog), h('div', { class: 'dlg' },
+      h('div', { class: 'dlg-head' }, h('h2', { id: 'topics-dialog-title' }, title)),
+      h('div', { class: 'dlg-body' }, body),
+      h('div', { class: 'dlg-foot' }, actions(close), tButton('Cancel', 'sheet-cancel', close))));
+    dialog.showModal();
+    return dialog;
+  }
+  function notRight() {
+    const id = Y.id;
+    const refresher = Y.page.refresher;
+    const choice = (title, words, run) => h('button', { type: 'button', class: 'topic-choice', onclick: () => { $('topics-dialog').close(); run(); } },
+      h('strong', null, title), h('span', { class: 'muted' }, words));
+    topicsSheet('That\u2019s not right', [
+      refresher ? choice('Check me now', 'Two or three questions; whatever happens is what I\u2019ll go by', () => startRefresher(refresher, true)) : null,
+      choice('Start fresh on this', 'I\u2019ll go only by what you do from now on. Your course review dates don\u2019t change.', async () => {
+        const page = await topicsWrite('topic/correct', { topic_id: id });
+        if (page && Y.id === id) Y.page = page;
+        await openTopics();
+      }),
+    ], () => null);
+  }
+  async function deletePage() {
+    const id = Y.id;
+    const title = id === ABOUT_ME ? 'you' : Y.page.title;
+    if (!window.confirm(`Delete the page about ${title}? This removes the text you see. Your answers on it stay, and so does the record of what I wrote here before, so I may write on it again. To remove those too, use Erase this topic.`)) return;
+    if (await topicsWrite('topic/delete_page', { topic_id: id }, 'The page could not be deleted.')) {
+      toast(`Deleted the page about ${title}.`);
+      await openTopics();
+    }
+  }
+  const notesKept = (n) => (!n ? '' : n === 1 ? ' One note stays, no longer under a topic.' : ` ${n} notes stay, no longer under a topic.`);
+  function erased(words, res) {
+    toast(`${words}${notesKept(res.notes_left)} ${res.history_note}`);
+    Y.view = 'list'; Y.id = null; Y.page = null; Y.edit = null; Y.run = null;
+    return openTopics();
+  }
+  async function eraseTopic() {
+    const id = Y.id;
+    const title = Y.page.title;
+    if (!window.confirm(`Erase ${title}? Your answers on it, what I worked out and its page all go. Your notes and highlights stay. Your place in the course doesn\u2019t change. If you keep your learning in Git, older versions there still hold it.`)) return;
+    const res = await topicsWrite('erase', { topic_id: id }, 'The topic could not be erased.');
+    if (res) await erased(`Erased ${title}.`, res);
+  }
+  function eraseEverything() {
+    const button = tButton('Erase everything', 'erase-all', async () => {
+      $('topics-dialog').close();
+      const res = await topicsWrite('erase', { everything: true }, 'Nothing could be erased.');
+      if (res) await erased('Erased everything I knew about you.', res);
+    }, 'btn-danger', { disabled: true });
+    topicsSheet('Erase everything my teacher knows', [
+      h('div', null, h('h3', null, 'What goes'), h('p', null, 'Every record of what you answered, asked and told me, and all topic pages.')),
+      h('div', null, h('h3', null, 'What stays'), h('p', null, 'Your place in each course and your review dates. Your notes, highlights and handwriting. Use Reset progress or delete notes separately.')),
+      h('p', null, 'If you keep your learning in Git, older versions there still hold what is erased.'),
+      h('div', { class: 'field' }, h('input', {
+        type: 'text', 'aria-label': 'Type ERASE', placeholder: 'Type ERASE', autocomplete: 'off',
+        oninput: (e) => { button.disabled = e.target.value.trim() !== 'ERASE'; },
+      })),
+    ], () => button);
+  }
+
+  // -- refreshers -------------------------------------------------------------
+
+  function backlogNode() {
+    const g = Y.groups;
+    if (!g) return h('p', { class: 'muted' }, 'Loading\u2026');
+    const waiting = g.before_next.length + g.worth_another_look.length + g.rest.length;
+    let first = true;
+    const row = (c, isWaiting) => {
+      const lead = isWaiting && first;
+      if (lead) first = false;
+      const respond = async (action) => { await topicsWrite('refresher', { refresher_id: c.refresher_id, action }); await openTopics(); };
+      return h('li', { class: 'backlog-row' },
+        h('span', { class: 'topic-lines' }, h('span', { class: 'topic-name' }, `${c.title} · ${c.minutes} min`),
+          c.note ? h('span', { class: 'muted' }, c.note) : null,
+          c.done_at ? h('span', { class: 'muted' }, `Done ${c.done_at.split('T')[0]}`) : null),
+        isWaiting ? h('span', { class: 'topics-actions' },
+          tButton('Start', `start-${c.refresher_id}`, () => startRefresher(c), `btn-small${lead ? ' btn-primary' : ''}`, { 'aria-label': `Start ${c.title}` }),
+          tButton('Later', `later-${c.refresher_id}`, () => respond('later'), 'btn-small btn-ghost'),
+          tButton('Don\u2019t suggest this', `dismiss-${c.refresher_id}`, () => respond('dismiss'), 'btn-small btn-ghost'),
+          tButton('Open topic', `open-${c.refresher_id}`, () => showTopic(c.topic_id), 'btn-small btn-ghost')) : null);
+    };
+    const group = (title, cards) => (cards.length ? [h('h3', null, title), h('ul', { class: 'backlog' }, cards.map((c) => row(c, true)))] : null);
+    return h('div', { class: 'topic-view' },
+      paneHead(waiting ? `Refreshers · ${waiting}` : 'Refreshers', 'backlog-title'),
+      waiting ? null : h('p', null, 'Nothing to refresh. I\u2019ll put things here when a lesson needs something you haven\u2019t used for a while.'),
+      group(S.lectureId && !String(S.lectureId).startsWith('SUP-') ? `Before ${S.lectureId}` : 'Before the next lesson', g.before_next),
+      group('Worth another look', g.worth_another_look),
+      group('Not used for a while', g.rest),
+      g.done_lately.length ? h('details', { class: 'topics-more', open: Y.doneOpen, ontoggle: (e) => { Y.doneOpen = e.target.open; } },
+        h('summary', { dataset: { fk: 'backlog-done' } }, `Done lately · ${g.done_lately.length}`),
+        h('ul', { class: 'backlog' }, g.done_lately.map((c) => row(c, false)))) : null);
+  }
+  /** The short version, then its checks. `checkOnly` is "Check me now": the refresher stays. */
+  async function startRefresher(card, checkOnly = false) {
+    const res = await topicsWrite('lines', { moment: 'refresher', refresher_id: card.refresher_id }, 'This refresher could not be opened. Your progress is not affected.');
+    if (!res || res.paused || !res.checks) return;
+    Y.view = 'run';
+    Y.run = { card, checkOnly, bridge: res.bridge_md, checks: res.checks, index: 0, pick: null, confidence: null, result: null, busy: false };
+    renderTopics();
+    const title = $('run-title');
+    if (title) title.focus();
+  }
+  function runNode() {
+    const r = Y.run;
+    const check = r.checks[r.index];
+    const last = r.index + 1 >= r.checks.length;
+    const finish = async () => {
+      if (!r.checkOnly) {
+        const res = await topicsWrite('refresher', { refresher_id: r.card.refresher_id, action: 'done' }, 'The refresher could not be closed.');
+        if (!res) return;
+        for (const line of res.lines) toast(line.text);
+      }
+      showTopicsList('backlog');
+      await openTopics();
+    };
+    const submit = async () => {
+      if (r.pick === null || r.busy) return;
+      r.busy = true;
+      const res = await topicsWrite('check', {
+        topic_id: check.topic_id, quiz_id: check.quiz_id, answer_index: r.pick, ...(r.confidence ? { confidence: r.confidence } : {}),
+      }, 'Your answer could not be saved.');
+      r.busy = false;
+      if (res) r.result = res;
+      renderTopics();
+    };
+    const res = r.result;
+    return h('div', { class: 'topic-view' },
+      paneHead(r.checkOnly ? `Check me now · ${r.card.title}` : `Refresher · ${r.card.title} · ${r.card.minutes} min`, 'run-title'),
+      r.bridge ? [h('h3', null, 'The short version'), md(r.bridge, 'prose')] : null,
+      check ? h('fieldset', { class: 'run-check' },
+        h('legend', null, `Check ${r.index + 1} of ${r.checks.length}`),
+        md(check.prompt, 'prose'),
+        check.choices.map((choice, i) => h('label', { class: 'run-choice' },
+          h('input', { type: 'radio', name: 'run-pick', dataset: { fk: `pick-${i}` }, checked: r.pick === i, disabled: Boolean(res), onchange: () => { r.pick = i; renderTopics(); } }),
+          inline(choice, h('span')),
+          res && res.correct_index === i ? h('span', { class: 'chip chip-accent' }, 'Correct answer') : null)),
+        res ? null : [confidencePills({ value: r.confidence, onChange: (v) => { r.confidence = v; renderTopics(); }, fkPrefix: 'run' }),
+          tButton('Check', 'run-check', submit, 'btn-primary', { disabled: r.pick === null })]) : null,
+      res ? h('div', { role: 'status' },
+        h('p', null, h('strong', null, res.correct ? 'Correct.' : 'Not quite.')),
+        res.explanation ? md(res.explanation, 'prose') : null,
+        (res.lines || []).map((line) => h('p', { class: 'topics-note' }, line.text))) : null,
+      h('div', { class: 'topics-actions' },
+        res && !last ? tButton('Next check', 'run-next', () => { r.index += 1; r.pick = null; r.confidence = null; r.result = null; renderTopics(); }, 'btn-primary') : null,
+        (res && last) || !check ? tButton(r.checkOnly ? 'Done' : 'Finish', 'run-finish', finish, 'btn-primary') : null));
+  }
+  $('topics').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || Y.view === 'list') return;
+    e.preventDefault();
+    if (Y.edit) { if (discardEdit()) renderTopics(); } else showTopicsList();
+  });
+
+  // ---------------------------------------------------------------------
   // Destinations: Lecture | Gaps & Roadmap | Papers | Explore
   // ---------------------------------------------------------------------
-  const LAYOUTS = ['lecture', 'gaps', 'papers', 'explore'];
+  const LAYOUTS = ['lecture', 'gaps', 'papers', 'explore', 'topics'];
   function updateSkipLink() {
     const link = $('skip-link');
     if (!link) return;
@@ -1145,6 +1620,7 @@
       gaps: ['#gaps', 'Skip to gaps and roadmap'],
       papers: ['#papers', 'Skip to paper reader'],
       explore: ['#explore', 'Skip to explore'],
+      topics: ['#topics', 'Skip to your topics'],
     };
     const [href, label] = targets[S.layout] || targets.lecture;
     link.setAttribute('href', href);
@@ -1171,7 +1647,7 @@
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    const panels = { lecture: 'lesson', gaps: 'gaps', papers: 'papers', explore: 'explore' };
+    const panels = { lecture: 'lesson', gaps: 'gaps', papers: 'papers', explore: 'explore', topics: 'topics' };
     for (const [key, panelId] of Object.entries(panels)) {
       const panel = $(panelId);
       if (panel) panel.hidden = key !== layout;
@@ -1186,6 +1662,7 @@
     }
     if (layout === 'papers') openPapers();
     if (layout === 'explore') openExplore();
+    if (layout === 'topics') { renderTopics(); openTopics(); }
     if (layout === 'lecture' && was !== 'lecture' && S.segmentId) setScroll(S.scroll.get(S.segmentId) || 0);
     try { window.sessionStorage.setItem('ls.layout', layout); } catch { /* storage may be unavailable in a sandboxed frame */ }
   }
@@ -4468,7 +4945,7 @@
 
   function openLectureList() {
     if (noCourseMounted() || !S.course || !S.course.course) {
-      if (S.layout !== 'explore' && S.layout !== 'papers') setLayout('explore');
+      if (S.layout !== 'explore' && S.layout !== 'papers' && S.layout !== 'topics') setLayout('explore');
       return;
     }
     const dlg = $('lecture-dialog');
@@ -10942,6 +11419,7 @@
     if (S.layout === 'gaps') renderGaps();
     if (S.layout === 'papers') renderPapers();
     if (S.layout === 'explore') refreshExplore();
+    if (S.layout === 'topics' && !Y.data) openTopics();
   }
 
   // Player clock and pause timer: text only, once a second.
@@ -11010,7 +11488,7 @@
         S.coSeen = null;
         $('app').dataset.state = 'ready';
         banner('');
-        if (VIEW === 'studio' && S.layout !== 'explore' && S.layout !== 'papers') setLayout('explore');
+        if (VIEW === 'studio' && S.layout !== 'explore' && S.layout !== 'papers' && S.layout !== 'topics') setLayout('explore');
         else if (VIEW === 'studio' && S.layout === 'papers') openPapers();
         renderAll();
         return true;
@@ -11061,9 +11539,9 @@
     if (VIEW === 'studio') {
       let saved = null;
       try { saved = window.sessionStorage.getItem('ls.layout'); } catch { saved = null; }
-      if (saved === 'gaps' || saved === 'papers' || saved === 'explore') setLayout(saved);
+      if (saved === 'gaps' || saved === 'papers' || saved === 'explore' || saved === 'topics') setLayout(saved);
     } else {
-      for (const id of ['lesson', 'gaps', 'papers', 'explore']) if ($(id)) $(id).hidden = true;
+      for (const id of ['lesson', 'gaps', 'papers', 'explore', 'topics']) if ($(id)) $(id).hidden = true;
     }
     updateSkipLink();
     await start();
