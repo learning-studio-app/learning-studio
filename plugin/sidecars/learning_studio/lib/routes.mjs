@@ -37,10 +37,12 @@ export const POST_ROUTES = Object.freeze([
   '/api/prompts/list', '/api/prompts/get', '/api/prompts/update', '/api/prompts/revert', '/api/prompts/reset',
   '/api/notes/list', '/api/notes/create', '/api/notes/update', '/api/notes/delete', '/api/notes/repair', '/api/notes/export',
   '/api/papers/list', '/api/papers/get', '/api/papers/open', '/api/papers/upload', '/api/papers/pdf',
+  '/api/papers/pdf/ticket',
   '/api/papers/delete', '/api/papers/pdf/delete',
   '/api/papers/update', '/api/papers/probe',
   '/api/papers/code/list', '/api/papers/code/read', '/api/papers/code/save', '/api/papers/code/delete', '/api/papers/code/scaffold',
   '/api/papers/copyright',
+  '/api/activity/stats', '/api/activity/ping', '/api/activity/log',
 ]);
 
 const own = (o, k) => o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
@@ -265,13 +267,87 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
   };
   const inboxDir = () => provider.inboxDir || studio()?.inboxPathHint || null;
   const ensureInboxDir = () => (typeof provider.ensureInboxDir === 'function' ? provider.ensureInboxDir() : inboxDir());
+  const activeSeriesId = () => studio()?.seriesId || null;
+  const trackAction = (entry) => {
+    try {
+      if (provider.activity && typeof provider.activity.record === 'function') {
+        provider.activity.record(entry);
+      }
+    } catch { /* never fail a primary API call due to activity logging */ }
+  };
 
   post('/api/course', () => { reconcileArtifacts(); const s = studio(); return s ? s.course() : emptyCourse(); });
   post('/api/lecture', (d) => requireStudio().lecture(d));
-  post('/api/ask', (d) => requireStudio().ask(d));
-  post('/api/quiz/submit', (d) => requireStudio().quizSubmit(d));
-  post('/api/exercise/update', (d) => requireStudio().exerciseUpdate(d));
-  post('/api/progress/update', (d) => requireStudio().progressUpdate(d));
+  post('/api/ask', (d) => {
+    const out = requireStudio().ask(d);
+    trackAction({
+      type: 'question_ask',
+      series_id: activeSeriesId(),
+      lecture_id: field(d, 'lecture_id') || null,
+      segment_id: (field(d, 'pin') && typeof field(d, 'pin') === 'object' ? field(d, 'pin').segment_id : null) || null,
+      label: typeof field(d, 'question_text') === 'string' ? field(d, 'question_text').slice(0, 140) : 'Asked tutor',
+      meta: { question_id: out?.question_id || null },
+    });
+    return out;
+  });
+  post('/api/quiz/submit', (d) => {
+    const out = requireStudio().quizSubmit(d);
+    trackAction({
+      type: 'quiz_submit',
+      series_id: activeSeriesId(),
+      lecture_id: field(d, 'lecture_id') || null,
+      label: `${field(d, 'quiz_id') || 'Check'} · ${out?.correct ? 'correct' : 'needs review'}`,
+      meta: { quiz_id: field(d, 'quiz_id') || null, correct: Boolean(out?.correct) },
+    });
+    return out;
+  });
+  post('/api/exercise/update', (d) => {
+    const out = requireStudio().exerciseUpdate(d);
+    trackAction({
+      type: 'exercise_update',
+      series_id: activeSeriesId(),
+      lecture_id: field(d, 'lecture_id') || null,
+      label: `${field(d, 'exercise_id') || 'Exercise'} → ${out?.status || field(d, 'status') || ''}`,
+      meta: { exercise_id: field(d, 'exercise_id') || null, status: out?.status || null },
+    });
+    return out;
+  });
+  post('/api/progress/update', (d) => {
+    const s = requireStudio();
+    const lecId = field(d, 'lecture_id') || null;
+    const segId = field(d, 'segment_id') || null;
+    const prevCourseState = s.diagnostics;
+    const out = s.progressUpdate(d);
+    const toggledDone = typeof field(d, 'done') === 'boolean' && segId !== null;
+    if (out && out.version !== prevCourseState?.version) {
+      if (toggledDone) {
+        trackAction({
+          type: field(d, 'done') ? 'segment_done' : 'segment_undone',
+          series_id: activeSeriesId(),
+          lecture_id: lecId,
+          segment_id: segId,
+          label: field(d, 'done') ? `Completed ${segId}` : `Unmarked ${segId}`,
+        });
+        if (field(d, 'done') && out.status === 'completed') {
+          trackAction({
+            type: 'lecture_completed',
+            series_id: activeSeriesId(),
+            lecture_id: lecId,
+            label: `Finished lecture ${lecId}`,
+          });
+        }
+      } else if (segId) {
+        trackAction({
+          type: 'segment_visit',
+          series_id: activeSeriesId(),
+          lecture_id: lecId,
+          segment_id: segId,
+          label: `Visited ${segId}`,
+        });
+      }
+    }
+    return out;
+  });
   post('/api/gaps', (d) => {
     const s = studio();
     if (s) return s.gaps(d);
@@ -293,7 +369,17 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
       version: 0,
     };
   });
-  post('/api/overlay/mutate', (d) => requireStudio().overlayMutate(d));
+  post('/api/overlay/mutate', (d) => {
+    const out = requireStudio().overlayMutate(d);
+    trackAction({
+      type: 'overlay_mutate',
+      series_id: activeSeriesId(),
+      lecture_id: field(d, 'lecture_id') || null,
+      label: `Study plan: ${field(d, 'action') || 'updated'}`,
+      meta: { action: field(d, 'action') || null },
+    });
+    return out;
+  });
   post('/api/state/version', (d) => {
     reconcileArtifacts();
     const s = studio();
@@ -362,8 +448,26 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
 
   // Spaced repetition (FSRS), adaptive diagnostic probe, and cited propositions.
   post('/api/fsrs/due', (d) => requireStudio().fsrsDue(d));
-  post('/api/probe/start', (d) => requireStudio().probeStart(d));
-  post('/api/probe/answer', (d) => requireStudio().probeAnswer(d));
+  post('/api/probe/start', (d) => {
+    const out = requireStudio().probeStart(d);
+    trackAction({
+      type: 'probe_start',
+      series_id: activeSeriesId(),
+      label: 'Started diagnostic probe',
+      meta: { session_id: out?.session_id || null },
+    });
+    return out;
+  });
+  post('/api/probe/answer', (d) => {
+    const out = requireStudio().probeAnswer(d);
+    trackAction({
+      type: 'probe_answer',
+      series_id: activeSeriesId(),
+      label: 'Answered diagnostic probe',
+      meta: { status: out?.status || null },
+    });
+    return out;
+  });
 
   const standalonePropositions = () => {
     if (!provider.standalonePropositions) {
@@ -474,21 +578,50 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
     return provider.notes;
   };
   post('/api/notes/list', (d) => { reconcileArtifacts(); return notes().list(d); });
-  post('/api/notes/create', (d) => notes().create(d, {
-    context: learnerContext(),
-    personaFragment: effectivePersona('study_notes'),
-    agent: field(d, 'agent'),
-    inboxDir: inboxDir(),
-    ensureInboxDir,
-  }));
-  post('/api/notes/update', (d) => notes().update(d, {
-    context: learnerContext(),
-    personaFragment: effectivePersona('study_notes'),
-    agent: field(d, 'agent'),
-    inboxDir: inboxDir(),
-    ensureInboxDir,
-  }));
-  post('/api/notes/delete', (d) => notes().delete(d));
+  post('/api/notes/create', (d) => {
+    const out = notes().create(d, {
+      context: learnerContext(),
+      personaFragment: effectivePersona('study_notes'),
+      agent: field(d, 'agent'),
+      inboxDir: inboxDir(),
+      ensureInboxDir,
+    });
+    trackAction({
+      type: 'note_create',
+      series_id: activeSeriesId(),
+      paper_id: out?.note?.paper_id || field(d, 'paper_id') || null,
+      label: out?.note?.title || 'Created note',
+      meta: { note_id: out?.note?.note_id || null },
+    });
+    return out;
+  });
+  post('/api/notes/update', (d) => {
+    const out = notes().update(d, {
+      context: learnerContext(),
+      personaFragment: effectivePersona('study_notes'),
+      agent: field(d, 'agent'),
+      inboxDir: inboxDir(),
+      ensureInboxDir,
+    });
+    trackAction({
+      type: 'note_update',
+      series_id: activeSeriesId(),
+      paper_id: out?.note?.paper_id || null,
+      label: out?.note?.title || 'Updated note',
+      meta: { note_id: out?.note?.note_id || field(d, 'note_id') || null },
+    });
+    return out;
+  });
+  post('/api/notes/delete', (d) => {
+    const out = notes().delete(d);
+    trackAction({
+      type: 'note_delete',
+      series_id: activeSeriesId(),
+      label: `Deleted note ${field(d, 'note_id') || ''}`.trim(),
+      meta: { note_id: field(d, 'note_id') || null },
+    });
+    return out;
+  });
   post('/api/notes/repair', (d) => notes().repair(d));
   post('/api/notes/export', (d) => notes().exportMarkdown(d));
 
@@ -501,10 +634,49 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
   };
   post('/api/papers/list', (d) => { reconcileArtifacts(); return papers().list(d); });
   post('/api/papers/get', (d) => { reconcileArtifacts(); return papers().get(d); });
-  post('/api/papers/open', (d) => papers().open(d));
-  post('/api/papers/upload', (d) => papers().uploadPdf(d));
-  post('/api/papers/delete', (d) => papers().delete(d));
-  post('/api/papers/pdf/delete', (d) => papers().deletePdf(d));
+  post('/api/papers/open', async (d) => {
+    const out = await papers().open(d);
+    trackAction({
+      type: field(d, 'fetch_pdf') === true && out?.fetch_status?.pdf === 'ok' ? 'paper_pdf_fetch' : 'paper_open',
+      series_id: field(d, 'series_id') || activeSeriesId(),
+      paper_id: out?.paper?.paper_id || null,
+      label: out?.paper?.title || out?.paper?.paper_id || 'Opened paper',
+      meta: { pdf_status: out?.fetch_status?.pdf || null, pdf_local: Boolean(out?.paper?.pdf_local) },
+    });
+    return out;
+  });
+  post('/api/papers/upload', (d) => {
+    const out = papers().uploadPdf(d);
+    trackAction({
+      type: 'paper_pdf_upload',
+      series_id: activeSeriesId(),
+      paper_id: out?.paper?.paper_id || field(d, 'paper_id') || null,
+      label: `Uploaded PDF · ${out?.paper?.title || field(d, 'filename') || 'paper'}`,
+      meta: { pdf_bytes: out?.pdf_bytes || null },
+    });
+    return out;
+  });
+  post('/api/papers/delete', (d) => {
+    const out = papers().delete(d);
+    trackAction({
+      type: 'paper_delete',
+      series_id: activeSeriesId(),
+      paper_id: field(d, 'paper_id') || null,
+      label: `Deleted paper ${field(d, 'paper_id') || ''}`.trim(),
+    });
+    return out;
+  });
+  post('/api/papers/pdf/delete', (d) => {
+    const out = papers().deletePdf(d);
+    trackAction({
+      type: 'paper_pdf_delete',
+      series_id: activeSeriesId(),
+      paper_id: field(d, 'paper_id') || null,
+      label: `Deleted PDF ${field(d, 'paper_id') || ''}`.trim(),
+    });
+    return out;
+  });
+  post('/api/papers/pdf/ticket', (d) => papers().issuePdfTicket(d));
   app.api('/api/papers/pdf', (data) => {
     try {
       const d = data && typeof data === 'object' ? data : {};
@@ -512,21 +684,75 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
       if (!hit) return json({ error: 'pdf_not_found' }, 404);
       return new Response(hit.buffer, {
         contentType: 'application/pdf',
-        headers: { 'Content-Length': String(hit.buffer.length), ...NO_STORE },
+        headers: {
+          'Content-Length': String(hit.buffer.length),
+          'Content-Disposition': `inline; filename="${hit.filename}"`,
+          ...NO_STORE,
+        },
       });
     } catch (e) {
       return failure('/api/papers/pdf', e);
     }
   }, 'POST');
-  post('/api/papers/update', (d) => papers().update(d));
-  post('/api/papers/probe', (d) => papers().probe(d, {
-    learnerContext: learnerContext(),
-    personaFragment: effectivePersona('paper_reader'),
-    inboxDir: ensureInboxDir(),
-  }));
+  app.api('/api/papers/pdf-view', (data) => {
+    try {
+      const d = data && typeof data === 'object' ? data : {};
+      const hit = papers().resolvePdfTicket(d.ticket);
+      if (!hit) return json({ error: 'pdf_not_found' }, 404);
+      return new Response(hit.buffer, {
+        contentType: 'application/pdf',
+        headers: {
+          'Content-Length': String(hit.buffer.length),
+          'Content-Disposition': `inline; filename="${hit.filename}"`,
+          'Referrer-Policy': 'no-referrer',
+          ...NO_STORE,
+        },
+      });
+    } catch (e) {
+      return failure('/api/papers/pdf-view', e);
+    }
+  }, 'GET');
+  post('/api/papers/update', (d) => {
+    const out = papers().update(d);
+    if (field(d, 'reading_progress')) {
+      const rp = field(d, 'reading_progress');
+      trackAction({
+        type: 'paper_progress',
+        series_id: activeSeriesId(),
+        paper_id: out?.paper?.paper_id || field(d, 'paper_id') || null,
+        label: out?.paper?.title || 'Updated paper progress',
+        meta: { status: rp?.status || null, page: rp?.current_page || null },
+      });
+    }
+    return out;
+  });
+  post('/api/papers/probe', (d) => {
+    const out = papers().probe(d, {
+      learnerContext: learnerContext(),
+      personaFragment: effectivePersona('paper_reader'),
+      inboxDir: ensureInboxDir(),
+    });
+    trackAction({
+      type: 'paper_probe',
+      series_id: activeSeriesId(),
+      paper_id: out?.paper?.paper_id || field(d, 'paper_id') || null,
+      label: `Probed ${out?.paper?.title || field(d, 'paper_id') || 'paper'}`,
+      meta: { focus: field(d, 'focus') || 'general' },
+    });
+    return out;
+  });
   post('/api/papers/code/list', (d) => { reconcileArtifacts(); return papers().listCode(d); });
   post('/api/papers/code/read', (d) => papers().readCode(d));
-  post('/api/papers/code/save', (d) => papers().saveCode(d));
+  post('/api/papers/code/save', (d) => {
+    const out = papers().saveCode(d);
+    trackAction({
+      type: 'paper_code_save',
+      series_id: activeSeriesId(),
+      paper_id: field(d, 'paper_id') || null,
+      label: `Saved ${out?.filename || field(d, 'filename') || 'code snippet'}`,
+    });
+    return out;
+  });
   post('/api/papers/code/delete', (d) => papers().deleteCode(d));
   post('/api/papers/code/scaffold', (d) => papers().requestCodeScaffold(d, {
     learnerContext: learnerContext(),
@@ -534,4 +760,15 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
     inboxDir: ensureInboxDir(),
   }));
   post('/api/papers/copyright', (d) => papers().copyrightEntry(d));
+
+  // Local study activity, time-spent tracking, and action log (see activity.mjs).
+  const activity = () => {
+    if (!provider.activity) {
+      throw new ApiError(503, 'activity_unavailable', { detail: 'activity_not_configured' });
+    }
+    return provider.activity;
+  };
+  post('/api/activity/stats', (d) => activity().stats(d));
+  post('/api/activity/ping', (d) => activity().ping(d));
+  post('/api/activity/log', (d) => activity().log(d));
 }

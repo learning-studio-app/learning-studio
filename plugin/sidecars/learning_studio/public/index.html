@@ -48,6 +48,10 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
           <span>Open tutor chat</span>
         </button>
+        <button type="button" class="btn btn-ghost" id="stats-btn" data-fk="stats-button" aria-haspopup="dialog" title="Study progress, time spent, and action history">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.8v3.4l2.3 1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="stats-btn-label">Stats</span>
+        </button>
         <button type="button" class="btn btn-ghost" id="notes-btn" data-fk="notes-button" aria-haspopup="dialog" title="Study notes — human notes and agent-directed drafts">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM5.5 5.5h5M5.5 8.5h5M5.5 11h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>Notes</span>
@@ -83,6 +87,7 @@
 
     <dialog class="sheet" id="lecture-dialog" aria-labelledby="lecture-dialog-title"></dialog>
     <dialog class="drawer drawer-settings" id="repo-dialog" aria-labelledby="repo-dialog-title"></dialog>
+    <dialog class="drawer drawer-stats" id="stats-dialog" aria-labelledby="stats-dialog-title"></dialog>
     <dialog class="drawer drawer-notes" id="notes-dialog" aria-labelledby="notes-dialog-title"></dialog>
     <dialog class="drawer" id="materials-dialog" aria-labelledby="materials-dialog-title"></dialog>
     <dialog class="sheet sheet-narrow" id="import-dialog" aria-labelledby="import-dialog-title"></dialog>

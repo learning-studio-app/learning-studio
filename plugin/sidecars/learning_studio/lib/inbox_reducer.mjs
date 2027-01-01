@@ -1102,6 +1102,7 @@ export function progressOf(state, lectureId) {
   const p = (state.lecture_progress[lectureId] ??= {});
   p.status ??= 'not_started';
   p.segments_done ??= [];
+  p.segments_visited ??= [];
   for (const key of ['exercises', 'quizzes']) {
     if (!p[key] || Object.getPrototypeOf(p[key]) !== null) p[key] = Object.assign(Object.create(null), p[key]);
   }
@@ -1251,6 +1252,9 @@ function retainUnchangedProgress(state, previous, lesson) {
     for (const key of Object.keys(progress[kind])) if (!unchanged(kind, key)) delete progress[kind][key];
   }
   progress.segments_done = progress.segments_done.filter((key) => unchanged('segments', key));
+  if (Array.isArray(progress.segments_visited)) {
+    progress.segments_visited = progress.segments_visited.filter((key) => unchanged('segments', key));
+  }
   if (state.current.lecture_id === id && !after.segments.has(state.current.segment_id)) state.current.segment_id = null;
 }
 
@@ -2579,6 +2583,7 @@ export function setSupplementalStatus(draft, { lesson_id, action }) {
     const progress = progressOf(state, lesson_id);
     progress.status = 'completed';
     progress.segments_done = draft.loadLesson(lesson_id).segments.map((s) => s.segment_id);
+    progress.segments_visited = [...progress.segments_done];
     rec.completed_at = now;
     rec.updated_at = now;
     if (gap && gap.status === 'open') {

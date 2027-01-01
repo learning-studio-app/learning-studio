@@ -98,6 +98,28 @@
               "type": "string"
             }
           },
+          "segments_visited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "time_spent_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "first_visited_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_visited_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "exercises": {
             "type": "object",
             "additionalProperties": {

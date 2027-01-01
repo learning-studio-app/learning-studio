@@ -123,6 +123,7 @@ function attachManagedRoutes({ app, Response, wsOpts, dataRoot, live = false, ge
     get prompts() { return activeWorkspace.prompts; },
     get notes() { return activeWorkspace.notes; },
     get papers() { return activeWorkspace.papers; },
+    get activity() { return activeWorkspace.activity; },
     get standalonePropositions() { return activeWorkspace.standalonePropositions; },
     get inboxDir() { return activeWorkspace.inboxDir; },
     ensureInboxDir: () => activeWorkspace.ensureInboxDir(),
@@ -151,7 +152,7 @@ function attachManagedRoutes({ app, Response, wsOpts, dataRoot, live = false, ge
     page: (path, handler) => app.page(path, handler),
     api: (path, handler, method = 'POST') => {
       const m = method.toUpperCase();
-      if (m === 'POST' || path === '/api/media') {
+      if (m === 'POST' || path === '/api/media' || path === '/api/papers/pdf-view') {
         localHandlers.set(`${m}:${path}`, handler);
       } else {
         app.api(path, handler, m);
@@ -195,9 +196,11 @@ function attachManagedRoutes({ app, Response, wsOpts, dataRoot, live = false, ge
       const ep = await resolveEndpoint(attempt === 0 ? 10 : 5);
       if (ep) {
         try {
-          const url = method === 'GET' && data && typeof data.file === 'string'
+          const url = method === 'GET' && path === '/api/media' && data && typeof data.file === 'string'
             ? `${ep.base_url}${path}?file=${encodeURIComponent(data.file)}`
-            : `${ep.base_url}${path}`;
+            : method === 'GET' && path === '/api/papers/pdf-view' && data && typeof data.ticket === 'string'
+              ? `${ep.base_url}${path}?ticket=${encodeURIComponent(data.ticket)}`
+              : `${ep.base_url}${path}`;
           const res = await loopbackRequest(url, {
             method,
             headers: {
@@ -213,6 +216,12 @@ function attachManagedRoutes({ app, Response, wsOpts, dataRoot, live = false, ge
               'Cache-Control': res.headers['cache-control'] || 'no-store',
               ...(res.headers['x-content-type-options']
                 ? { 'X-Content-Type-Options': res.headers['x-content-type-options'] }
+                : {}),
+              ...(res.headers['content-disposition']
+                ? { 'Content-Disposition': res.headers['content-disposition'] }
+                : {}),
+              ...(res.headers['referrer-policy']
+                ? { 'Referrer-Policy': res.headers['referrer-policy'] }
                 : {}),
             },
           });
@@ -237,6 +246,7 @@ function attachManagedRoutes({ app, Response, wsOpts, dataRoot, live = false, ge
     app.api(route, (data) => invoke(route, 'POST', data), 'POST');
   }
   app.api('/api/media', (data) => invoke('/api/media', 'GET', data), 'GET');
+  app.api('/api/papers/pdf-view', (data) => invoke('/api/papers/pdf-view', 'GET', data), 'GET');
   return { getWorkspace: () => activeWorkspace, isProxy: () => isProxy, publishEndpoint };
 }
 

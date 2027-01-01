@@ -1316,3 +1316,62 @@ test('sanitizePersonaFragment: case-insensitive, no-word-boundary neutralization
   assert.ok(!/CONTEXT_JSON\s*:/i.test(codeEnv.persona_fragment));
   assert.ok(!/PERSONA_PREFERENCES/i.test(codeEnv.persona_fragment));
 });
+
+
+test('PaperReaderStore: derives OpenReview/ACL PDF URLs, fetches existing PDF on demand, and manages tickets', async (t) => {
+  const root = makeTempRoot(t, 'ls-v2-tickets-');
+  const clock = makeClock();
+  const seenUrls = [];
+  const store = new PaperReaderStore({
+    dataRoot: root,
+    now: clock.now,
+    fetchImpl: async (url) => {
+      seenUrls.push(String(url));
+      if (String(url).includes('openreview.net/pdf?id=abc123')) {
+        return mockResponse({ status: 200, body: SAMPLE_PDF, headers: { 'content-type': 'application/pdf' } });
+      }
+      if (String(url).includes('aclanthology.org/2023.acl-long.1.pdf')) {
+        return mockResponse({ status: 200, body: SAMPLE_PDF, headers: { 'content-type': 'application/pdf' } });
+      }
+      if (String(url).includes('arxiv.org/pdf/2001.08361.pdf')) {
+        return mockResponse({ status: 200, body: SAMPLE_PDF, headers: { 'content-type': 'application/pdf' } });
+      }
+      return mockResponse({ status: 404, body: 'missing' });
+    },
+  });
+
+  // OpenReview forum URL derives direct PDF URL and fetches it.
+  const orPaper = await store.open({ url: 'https://openreview.net/forum?id=abc123', title: 'OpenReview Paper' });
+  assert.equal(orPaper.paper.pdf_url, 'https://openreview.net/pdf?id=abc123');
+  assert.equal(orPaper.paper.pdf_local, true);
+  assert.equal(orPaper.fetch_status.pdf, 'ok');
+
+  // ACL Anthology URL derives .pdf URL and fetches it.
+  const aclPaper = await store.open({ url: 'https://aclanthology.org/2023.acl-long.1', title: 'ACL Paper' });
+  assert.equal(aclPaper.paper.pdf_url, 'https://aclanthology.org/2023.acl-long.1.pdf');
+  assert.equal(aclPaper.paper.pdf_local, true);
+
+  // Existing paper saved without PDF fetches from stored arxiv_id when open({ paper_id, fetch_pdf: true }) is called.
+  const seeded = await store.open({
+    paper_id: 'arxiv-2001.08361',
+    arxiv_id: '2001.08361',
+    title: 'Scaling Laws',
+    fetch_remote: false,
+  });
+  assert.equal(seeded.paper.pdf_local, false);
+  const fetched = await store.open({ paper_id: 'arxiv-2001.08361', fetch_pdf: true });
+  assert.equal(fetched.paper.pdf_local, true);
+  assert.equal(fetched.fetch_status.pdf, 'ok');
+
+  // PDF tickets resolve, expire, and revoke cleanly.
+  const { ticket } = store.issuePdfTicket({ paper_id: 'arxiv-2001.08361' });
+  const hit = store.resolvePdfTicket(ticket);
+  assert.ok(hit && hit.buffer.equals(SAMPLE_PDF));
+  assert.equal(store.resolvePdfTicket('bad'), null);
+  store.revokePdfTickets('arxiv-2001.08361');
+  assert.equal(store.resolvePdfTicket(ticket), null);
+  const { ticket: expiring } = store.issuePdfTicket({ paper_id: 'arxiv-2001.08361' });
+  clock.tick(11 * 60_000);
+  assert.equal(store.resolvePdfTicket(expiring), null);
+  assert.ok(seenUrls.some((u) => u.includes('arxiv.org/pdf/2001.08361.pdf')));
+});

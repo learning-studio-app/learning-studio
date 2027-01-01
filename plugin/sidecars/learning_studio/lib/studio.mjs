@@ -225,6 +225,7 @@ export class LearningStudio {
   #lock;
   #onMaterialized;
   #getPersonaFragment;
+  #activity = null;
   #propositions = null;
   #ledgerNeedsReconcile = false;
 
@@ -232,13 +233,13 @@ export class LearningStudio {
    * @param {{dataRoot: ?string, seriesId?: string, curriculumDir: string, mediaDir?: string,
    *          now?: function(): number, mode?: string, lab?: ?Object, hostInfo?: ?Object,
    *          lock?: ?Object, onMaterialized?: function(Array<string>, Object): void,
-   *          getPersonaFragment?: ?function(string): string}} options
+   *          getPersonaFragment?: ?function(string): string, activity?: ?Object}} options
    *     `dataRoot` must be the absolute host-provided plugin data directory.
    *     `lock` lends an already held data-root writer lock (see workspace.mjs).
    */
   constructor({
     dataRoot, seriesId = 'default', curriculumDir, mediaDir, now = Date.now, mode = 'host', lab = null,
-    hostInfo = null, lock = null, onMaterialized = null, getPersonaFragment = null, bootError = null,
+    hostInfo = null, lock = null, onMaterialized = null, getPersonaFragment = null, activity = null, bootError = null,
   }) {
     this.#now = now;
     this.#mode = mode;
@@ -249,6 +250,7 @@ export class LearningStudio {
     this.#lock = lock;
     this.#onMaterialized = onMaterialized;
     this.#getPersonaFragment = typeof getPersonaFragment === 'function' ? getPersonaFragment : null;
+    this.#activity = activity || null;
     try {
       if (typeof curriculumDir !== 'string' || !curriculumDir) throw new CurriculumError('missing_file');
       this.#cur = loadCurriculum(curriculumDir, { mediaDir });
@@ -303,7 +305,29 @@ export class LearningStudio {
       series_id: this.#seriesId,
       course: this.#cur.course,
       concept_graph: this.#cur.graph.toPublic(),
-      roadmap: this.#cur.roadmap().map((l) => ({ ...l, adjustments: this.#adjustments(l.lecture_id) })),
+      roadmap: this.#cur.roadmap().map((l) => {
+        const lp = this.#state.lecture_progress[l.lecture_id] || null;
+        const doneCount = Array.isArray(lp?.segments_done) ? lp.segments_done.length : 0;
+        const visitedSet = new Set([
+          ...(Array.isArray(lp?.segments_visited) ? lp.segments_visited : []),
+          ...(Array.isArray(lp?.segments_done) ? lp.segments_done : []),
+        ]);
+        const actTime = this.#activity?.lectureTime(this.#seriesId, l.lecture_id) || { time_s: 0, segment_time_s: {} };
+        const segTotal = l.status === 'full' ? (this.#cur.lecture(l.lecture_id)?.segments?.length || 0) : 0;
+        const lecStatus = lp?.status || (visitedSet.size > 0 || actTime.time_s > 0 ? 'in_progress' : 'not_started');
+        return {
+          ...l,
+          adjustments: this.#adjustments(l.lecture_id),
+          progress: {
+            status: lecStatus,
+            segments_done: doneCount,
+            segments_visited: visitedSet.size,
+            segments_total: segTotal,
+            time_spent_s: actTime.time_s || 0,
+            last_visited_at: lp?.last_visited_at || actTime.last_visited_at || null,
+          },
+        };
+      }),
       supplemental_lessons: this.#publicSupplementalLessons(),
       learner_state: this.#publicState(),
       fsrs_due_count: this.#fsrsDueCount(),
@@ -356,6 +380,10 @@ export class LearningStudio {
         quiz_visibility: visibility,
         exercise_status: progress.exercises || {},
         segments_done: progress.segments_done || [],
+        segments_visited: raw.segments.map((s) => s.segment_id).filter((sid) =>
+          (progress.segments_visited || []).includes(sid) || (progress.segments_done || []).includes(sid)),
+        time_spent_s: this.#activity?.lectureTime(this.#seriesId, id)?.time_s || 0,
+        segment_time_s: this.#activity?.lectureTime(this.#seriesId, id)?.segment_time_s || {},
         added_min: 0,
         cap_min: 0,
         version: this.#state.version,
@@ -384,6 +412,10 @@ export class LearningStudio {
       quiz_visibility: visibility,
       exercise_status: progress.exercises || {},
       segments_done: progress.segments_done || [],
+      segments_visited: base.segments.map((s) => s.segment_id).filter((sid) =>
+        (progress.segments_visited || []).includes(sid) || (progress.segments_done || []).includes(sid)),
+      time_spent_s: this.#activity?.lectureTime(this.#seriesId, id)?.time_s || 0,
+      segment_time_s: this.#activity?.lectureTime(this.#seriesId, id)?.segment_time_s || {},
       added_min: overlayMinutes(overlay),
       cap_min: this.#cur.policy.overlay_cap_min,
       version: this.#state.version,
@@ -974,13 +1006,22 @@ export class LearningStudio {
     const done = field(data, 'done');
     if (done !== undefined && typeof done !== 'boolean') throw new ApiError(400, 'invalid_done');
     const doneNow = (this.#state.lecture_progress[lectureId]?.segments_done || []).includes(segmentId);
+    const visitedNow = segmentId !== null && (this.#state.lecture_progress[lectureId]?.segments_visited || []).includes(segmentId);
+    const needsVisit = segmentId !== null && !visitedNow;
     const toggled = segmentId !== null && done !== undefined && done !== doneNow;
-    if (moved || toggled || cur.media_id !== mediaId || cur.media_time_s !== t) {
+    if (moved || toggled || needsVisit || cur.media_id !== mediaId || cur.media_time_s !== t) {
       // A position checkpoint: persisted, but not worth a Git commit of its own.
       this.#transact((draft) => {
         draft.state.current = { lecture_id: lectureId, segment_id: segmentId, media_id: mediaId, media_time_s: t };
         const progress = progressOf(draft.state, lectureId);
         if (progress.status === 'not_started') progress.status = 'in_progress';
+        if (segmentId !== null) {
+          const vSet = new Set([...(progress.segments_visited || []), ...(progress.segments_done || [])]);
+          vSet.add(segmentId);
+          progress.segments_visited = lecture.segments.map((s) => s.segment_id).filter((id) => vSet.has(id));
+          progress.first_visited_at ??= draft.now;
+          progress.last_visited_at = draft.now;
+        }
         if (toggled) {
           const set = new Set(progress.segments_done);
           if (done) set.add(segmentId); else set.delete(segmentId);
@@ -995,9 +1036,12 @@ export class LearningStudio {
         draft.touch();
       }, 'progress checkpoint');
     }
+    const finalProg = this.#state.lecture_progress[lectureId];
     return {
       current: this.#state.current,
-      segments_done: this.#state.lecture_progress[lectureId]?.segments_done || [],
+      segments_done: finalProg?.segments_done || [],
+      segments_visited: finalProg?.segments_visited || [],
+      status: finalProg?.status || 'not_started',
       version: this.#state.version,
     };
   }

@@ -523,6 +523,7 @@
     scroll: new Map(), timerEnd: 0, timerSeg: null, disc: new Map(),
     roadmapMode: 'evolved', flash: new Set(), focus: 'off',
     pollFailures: 0, pollTimer: null,
+    activity: { stats: null, seriesStats: null, recentActions: [], filter: 'all', lastTickMs: Date.now(), pendingS: 0, timer: null, loading: false },
   };
 
   const base = () => (S.lecture ? S.lecture.base : null);
@@ -560,6 +561,154 @@
   const stepIndex = (id = S.segmentId) => steps().findIndex((s) => s.segment_id === id);
   const neighbor = (d) => steps()[stepIndex() + d] || null;
   const isDone = (id) => Boolean(S.lecture) && (S.lecture.segments_done || []).includes(id);
+  const isVisited = (id) => Boolean(S.lecture) && ((S.lecture.segments_visited || []).includes(id) || isDone(id) || id === S.segmentId);
+  const segmentStatus = (id) => (isDone(id) ? 'done' : isVisited(id) ? 'visited' : 'unvisited');
+  function formatDuration(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s <= 0) return '0m';
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem ? `${h}h ${rem}m` : `${h}h`;
+  }
+  function markSegmentVisitedLocal(lectureId, segmentId) {
+    if (!lectureId || !segmentId) return;
+    if (S.lecture && S.lectureId === lectureId) {
+      if (!Array.isArray(S.lecture.segments_visited)) S.lecture.segments_visited = [];
+      if (!S.lecture.segments_visited.includes(segmentId)) S.lecture.segments_visited.push(segmentId);
+    }
+    const lpMap = S.course && S.course.learner_state && S.course.learner_state.lecture_progress;
+    if (lpMap && typeof lpMap === 'object') {
+      const lp = lpMap[lectureId] || (lpMap[lectureId] = { status: 'in_progress', segments_done: [], segments_visited: [], exercises: {}, quizzes: {}, overlay_added_min: 0 });
+      if (lp.status === 'not_started') lp.status = 'in_progress';
+      if (!Array.isArray(lp.segments_visited)) lp.segments_visited = [];
+      if (!lp.segments_visited.includes(segmentId)) lp.segments_visited.push(segmentId);
+    }
+  }
+  function lectureProgressInfo(lectureId) {
+    const meta = lectureMeta(lectureId);
+    const rp = (meta && meta.progress) || null;
+    const lp = S.course && S.course.learner_state && S.course.learner_state.lecture_progress ? S.course.learner_state.lecture_progress[lectureId] : null;
+    const actLec = S.activity && S.activity.seriesStats && S.activity.seriesStats.lectures ? S.activity.seriesStats.lectures[lectureId] : null;
+    const doneSet = new Set(Array.isArray(lp && lp.segments_done) ? lp.segments_done : []);
+    const visitedSet = new Set([
+      ...(Array.isArray(lp && lp.segments_visited) ? lp.segments_visited : []),
+      ...(Array.isArray(actLec && actLec.visits) ? actLec.visits : []),
+      ...doneSet,
+    ]);
+    const isOpen = S.lecture && S.lectureId === lectureId;
+    if (isOpen) {
+      for (const sid of (S.lecture.segments_done || [])) doneSet.add(sid);
+      for (const sid of (S.lecture.segments_visited || [])) visitedSet.add(sid);
+      if (S.segmentId) visitedSet.add(S.segmentId);
+    }
+    const segTotal = (rp && rp.segments_total) || (isOpen ? steps().length : 0);
+    const doneCount = Math.max(doneSet.size, (rp && rp.segments_done) || 0);
+    const visitedCount = Math.max(visitedSet.size, (rp && rp.segments_visited) || 0, doneCount);
+    const timeS = Math.max(
+      (rp && rp.time_spent_s) || 0,
+      (actLec && actLec.time_s) || 0,
+      isOpen ? (S.lecture.time_spent_s || 0) : 0,
+    );
+    const rawStatus = (lp && lp.status) || (rp && rp.status) || 'not_started';
+    const state = rawStatus === 'completed' || (segTotal > 0 && doneCount >= segTotal)
+      ? 'completed'
+      : (rawStatus === 'in_progress' || visitedCount > 0 || doneCount > 0 || timeS > 0 ? 'visited' : 'not_started');
+    return { state, done: doneCount, visited: visitedCount, total: segTotal, time_spent_s: timeS };
+  }
+  function updateStatsBadge() {
+    const label = $('stats-btn-label');
+    if (!label) return;
+    const stats = S.activity && S.activity.stats;
+    const total = stats ? (stats.today_time_s || stats.total_time_s || 0) : 0;
+    label.textContent = total >= 60 ? `Stats · ${formatDuration(total)}` : 'Stats';
+  }
+  function logClientAction(type, fields = {}) {
+    if (VIEW === 'companion') return;
+    api('/api/activity/log', omitEmpty({
+      type,
+      series_id: fields.series_id !== undefined ? fields.series_id : (S.seriesId || undefined),
+      lecture_id: fields.lecture_id,
+      segment_id: fields.segment_id,
+      paper_id: fields.paper_id,
+      label: fields.label,
+      meta: fields.meta,
+    })).catch(() => {});
+  }
+  async function flushStudyTime({ force = false } = {}) {
+    if (VIEW === 'companion') return;
+    const now = Date.now();
+    const rawElapsed = Math.floor((now - (S.activity.lastTickMs || now)) / 1000);
+    S.activity.lastTickMs = now;
+    if (document.visibilityState === 'hidden' && !force) return;
+    const elapsed = Math.min(60, Math.max(0, rawElapsed + S.activity.pendingS));
+    if (elapsed < (force ? 2 : 10)) {
+      S.activity.pendingS = elapsed;
+      return;
+    }
+    S.activity.pendingS = 0;
+    const payload = omitEmpty({
+      elapsed_s: elapsed,
+      layout: S.layout,
+      series_id: S.seriesId || undefined,
+      lecture_id: S.layout === 'lecture' ? (S.lectureId || undefined) : undefined,
+      segment_id: S.layout === 'lecture' ? (S.segmentId || undefined) : undefined,
+      paper_id: S.layout === 'papers' ? (P.activeId || undefined) : undefined,
+    });
+    if (S.activity.stats) {
+      S.activity.stats.total_time_s = (S.activity.stats.total_time_s || 0) + elapsed;
+      S.activity.stats.today_time_s = (S.activity.stats.today_time_s || 0) + elapsed;
+      updateStatsBadge();
+    }
+    if (S.layout === 'lecture' && S.lecture && S.lectureId) {
+      S.lecture.time_spent_s = (S.lecture.time_spent_s || 0) + elapsed;
+      if (S.segmentId) {
+        if (!S.lecture.segment_time_s || typeof S.lecture.segment_time_s !== 'object') S.lecture.segment_time_s = {};
+        S.lecture.segment_time_s[S.segmentId] = (S.lecture.segment_time_s[S.segmentId] || 0) + elapsed;
+      }
+      const olTime = $('ol-time-spent');
+      if (olTime) olTime.textContent = ` · ${formatDuration(S.lecture.time_spent_s)} spent`;
+    }
+    try {
+      const res = await api('/api/activity/ping', payload);
+      if (res && res.ok) {
+        if (!S.activity.stats) S.activity.stats = {};
+        S.activity.stats.total_time_s = res.total_time_s;
+        S.activity.stats.today_time_s = res.today_time_s;
+        updateStatsBadge();
+      }
+    } catch { /* non-fatal */ }
+  }
+  async function loadActivityStats({ limit = 100 } = {}) {
+    S.activity.loading = true;
+    try {
+      const res = await api('/api/activity/stats', omitEmpty({
+        series_id: S.seriesId || undefined,
+        limit,
+      }));
+      if (res && res.ok) {
+        S.activity.stats = res.stats || null;
+        S.activity.seriesStats = res.series_stats || null;
+        S.activity.recentActions = Array.isArray(res.recent_actions) ? res.recent_actions : [];
+        updateStatsBadge();
+      }
+    } catch { /* ignore */ } finally {
+      S.activity.loading = false;
+    }
+  }
+  function startActivityTimer() {
+    if (VIEW === 'companion' || S.activity.timer) return;
+    S.activity.lastTickMs = Date.now();
+    S.activity.timer = window.setInterval(() => { flushStudyTime(); }, 15000);
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushStudyTime({ force: true });
+        else S.activity.lastTickMs = Date.now();
+      });
+    }
+  }
   const sumMin = (ops) => ops.reduce((n, o) => n + (o.est_min || 0), 0);
   const clipText = (t, n) => { const s = String(t || ''); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
   const objectiveOf = (seg) => (seg && base() && seg.objective_ids && seg.objective_ids.length
@@ -671,6 +820,7 @@
       S.segmentId = cur && cur.lecture_id === id && segmentById(cur.segment_id) ? cur.segment_id
         : (l.base.segments[0] ? l.base.segments[0].segment_id : null);
     }
+    if (S.segmentId) markSegmentVisitedLocal(id, S.segmentId);
     pruneQuizCache();
   }
   // The three loaders never touch S.version: only a complete, rendered snapshot does.
@@ -972,6 +1122,8 @@
       syncOutlineToggle();
     }
     const was = S.layout;
+    if (was !== layout) flushStudyTime({ force: true });
+    if (was === 'papers' && layout !== 'papers' && typeof pausePdfCanvas === 'function') pausePdfCanvas();
     S.layout = layout;
     $('app').dataset.layout = layout;
     updateSkipLink();
@@ -1330,7 +1482,9 @@
     if (NARROW.matches) toggleOutline(false, { restoreFocus: false });
     if (id === S.segmentId && !S.detour) return;
     saveScroll();
+    flushStudyTime({ force: true });
     S.segmentId = id;
+    markSegmentVisitedLocal(S.lectureId, id);
     S.detour = null; S.resume = null; S.timerEnd = 0; S.timerSeg = null;
     renderStep();
     setScroll(S.scroll.get(id) || 0);
@@ -1556,29 +1710,41 @@
     const top = old ? old.scrollTop : 0;
     const all = steps();
     const done = all.filter((s) => isDone(s.segment_id)).length;
+    const visitedOnly = all.filter((s) => !isDone(s.segment_id) && isVisited(s.segment_id)).length;
     const mins = all.reduce((n, s) => n + (s.duration_min || 0), 0);
+    const lecTimeS = S.lecture.time_spent_s || 0;
     const scroll = h('div', { class: 'ol-scroll' });
     for (const g of outlineGroups()) {
       const obj = b.objectives.find((o) => o.objective_id === g.key) || null;
       const title = obj ? goalLabel(obj) : g.key === 'wrap' ? 'Wrap up' : 'Start here';
       const gDone = g.items.filter(({ seg }) => isDone(seg.segment_id)).length;
+      const gVisited = g.items.filter(({ seg }) => isVisited(seg.segment_id)).length;
+      const gAllDone = g.items.length > 0 && gDone === g.items.length;
       const gMin = g.items.reduce((n, { seg }) => n + (seg.duration_min || 0), 0);
-      add(scroll, h('div', { class: 'ol-group' },
-        h('div', { class: 'ol-goal', title: obj ? plain(obj.text) : null }, h('span', null, title),
-          h('span', { class: 'ol-goal-meta' }, `${gDone}/${g.items.length} · ${gMin} min`)),
+      add(scroll, h('div', { class: 'ol-group', dataset: { status: gAllDone ? 'done' : gVisited > 0 ? 'visited' : 'unvisited' } },
+        h('div', { class: 'ol-goal', title: obj ? plain(obj.text) : null },
+          h('span', null, title),
+          h('span', { class: 'ol-goal-status' },
+            gAllDone ? icon('check', 'ol-check') : (gVisited > 0 ? h('span', { class: 'ol-visited', title: 'Section visited', 'aria-hidden': 'true' }) : null),
+            h('span', { class: 'ol-goal-meta' }, `${gDone}/${g.items.length} · ${gMin} min`))),
         h('ol', { class: 'ol-list' }, g.items.map(({ seg, i }) => {
           const cur = seg.segment_id === S.segmentId;
           const isDoneNow = isDone(seg.segment_id);
+          const isVisitedNow = isVisited(seg.segment_id);
+          const st = isDoneNow ? 'done' : isVisitedNow ? 'visited' : 'unvisited';
           const locked = isPredictionGated(seg);
           const label = stepDisplayTitle(seg);
           const li = h('li', null, h('button', {
-            type: 'button', class: 'ol-step', 'aria-current': cur ? 'step' : null, dataset: { seg: seg.segment_id, done: String(isDoneNow), locked: String(locked) },
-            'aria-label': `Step ${i + 1}, ${KIND_LABEL[seg.kind] || seg.kind}: ${label}. ${seg.duration_min} minutes${isDoneNow ? ', done' : ''}.`,
+            type: 'button', class: 'ol-step', 'aria-current': cur ? 'step' : null,
+            dataset: { seg: seg.segment_id, done: String(isDoneNow), visited: String(isVisitedNow), status: st, locked: String(locked) },
+            'aria-label': `Step ${i + 1}, ${KIND_LABEL[seg.kind] || seg.kind}: ${label}. ${seg.duration_min} minutes${isDoneNow ? ', done' : isVisitedNow ? ', visited' : ''}.`,
             onclick: () => goStep(seg.segment_id),
           },
           h('span', { class: 'ol-num' }, String(i + 1)), icon(seg.kind),
           h('span', { class: 'ol-title' }, label),
-          h('span', { class: 'ol-dur' }, isDoneNow ? icon('check', 'ol-check') : null, `${seg.duration_min} min`)));
+          h('span', { class: 'ol-dur' },
+            isDoneNow ? icon('check', 'ol-check') : (isVisitedNow ? h('span', { class: 'ol-visited', title: 'Visited', 'aria-hidden': 'true' }) : null),
+            `${seg.duration_min} min`)));
           const ops = reviewsFor(i);
           const active = ops.filter((o) => o.status === 'active');
           if (active.length) {
@@ -1595,7 +1761,8 @@
     add(clear(root),
       h('div', { class: 'ol-head' }, h('h2', null, 'Outline'), h('span', { class: 'spacer' }),
         h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Close outline', onclick: () => toggleOutline(false) }, icon('close', ''))),
-      h('p', { class: 'ol-sum' }, all.length ? `${done}/${all.length} steps done · ${mins} min` : 'Planned lecture',
+      h('p', { class: 'ol-sum' }, all.length ? `${done}/${all.length} done${visitedOnly ? ` · ${visitedOnly} visited` : ''} · ${mins} min` : 'Planned lecture',
+        lecTimeS >= 1 ? h('span', { id: 'ol-time-spent' }, ` · ${formatDuration(lecTimeS)} spent`) : h('span', { id: 'ol-time-spent' }),
         S.lecture.added_min ? h('span', { class: 'ol-extra' }, ` · +${S.lecture.added_min} min optional review`) : null),
       scroll,
       h('div', { class: 'ol-foot' },
@@ -1640,6 +1807,29 @@
       const path = u.pathname.toLowerCase();
       return path.endsWith('.pdf') || (u.hostname.toLowerCase() === 'openreview.net' && path === '/pdf');
     } catch { return false; }
+  }
+  function derivePdfUrl(val) {
+    const s = String(val || '').trim();
+    if (!s) return null;
+    try {
+      const u = new URL(s);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      const host = u.hostname.toLowerCase();
+      const path = u.pathname;
+      if (host === 'openreview.net') {
+        const id = u.searchParams.get('id');
+        if (id && (path === '/forum' || path === '/pdf')) {
+          return `https://openreview.net/pdf?id=${encodeURIComponent(id)}`;
+        }
+      }
+      if (host === 'aclanthology.org' && /^\/[A-Za-z0-9._-]+\/?$/.test(path)) {
+        const slug = path.replace(/^\/+|\/+$/g, '');
+        if (slug && !slug.toLowerCase().endsWith('.pdf')) {
+          return `https://aclanthology.org/${slug}.pdf`;
+        }
+      }
+      return null;
+    } catch { return null; }
   }
   function isPaperUrl(val) {
     const s = String(val || '').trim();
@@ -1700,6 +1890,7 @@
         dataset: { act: 'read-paper', resource: r.resource_id || '' },
         onclick: () => openPaperFromRef({
           arxiv_id_or_url: r.arxiv_id || undefined,
+          pdf_url: r.pdf_url || undefined,
           url: r.url || undefined,
           title: r.title || undefined,
           series_id: S.seriesId || undefined,
@@ -2096,6 +2287,7 @@
           const text = (S.predDraft.get(k) || '').trim();
           if (!text) return;
           savePredictionRecord(seg, { text, confidence: S.predConf.get(k) || null, committed: true, skipped: false, at: new Date().toISOString() });
+          logClientAction('prediction_submit', { lecture_id: S.lectureId, segment_id: seg.segment_id, label: `Predicted on ${seg.segment_id}` });
           refreshStep();
           renderOutline();
         },
@@ -2173,6 +2365,7 @@
             type: 'button', class: 'btn btn-small btn-primary', id: 'stage-read-paper', dataset: { act: 'read-paper', fk: 'stage-read-paper' },
             onclick: () => openPaperFromRef({
               arxiv_id_or_url: (r && r.arxiv_id) || seg.content.arxiv_id || undefined,
+              pdf_url: (r && r.pdf_url) || seg.content.pdf_url || undefined,
               url: (r && r.url) || seg.content.url || undefined,
               title: (r && r.title) || seg.title,
               series_id: S.seriesId || undefined,
@@ -2289,7 +2482,15 @@
     if (!seg) return;
     const obj = objectiveOf(seg);
     const done = isDone(seg.segment_id);
+    const visited = isVisited(seg.segment_id);
+    const segTimeS = S.lecture && S.lecture.segment_time_s ? (S.lecture.segment_time_s[seg.segment_id] || 0) : 0;
     add(root, h('span', { class: 'kind-tag' }, icon(seg.kind), KIND_LABEL[seg.kind] || seg.kind),
+      done
+        ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, icon('check', ''), 'Done')
+        : visited
+          ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), 'Visited')
+          : null,
+      segTimeS >= 1 ? h('span', { class: 'chip chip-quiet kbd-time', title: 'Time spent on this section' }, formatDuration(segTimeS)) : null,
       obj ? h('span', { class: 'muted step-goal', title: plain(obj.text) }, `Goal: ${goalLabel(obj)}`) : null,
       h('span', { class: 'spacer' }),
       h('button', {
@@ -2627,8 +2828,15 @@
     const dlg = $('materials-dialog');
     const b = base();
     if (!b) return;
-    const row = (seg) => h('button', { type: 'button', class: 'mat-row', 'aria-current': seg.segment_id === S.segmentId ? 'step' : null, onclick: () => { dlg.close(); goStep(seg.segment_id); } },
-      h('span', { class: 'mono muted' }, String(stepIndex(seg.segment_id) + 1)), h('span', null, stepDisplayTitle(seg)), h('span', { class: 'muted small' }, `${seg.duration_min} min`));
+    const row = (seg) => {
+      const st = segmentStatus(seg.segment_id);
+      return h('button', { type: 'button', class: 'mat-row', 'aria-current': seg.segment_id === S.segmentId ? 'step' : null, dataset: { status: st }, onclick: () => { dlg.close(); goStep(seg.segment_id); } },
+        h('span', { class: 'mono muted' }, String(stepIndex(seg.segment_id) + 1)),
+        h('span', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' },
+          st === 'done' ? icon('check', 'ol-check') : st === 'visited' ? h('span', { class: 'ol-visited', title: 'Visited', 'aria-hidden': 'true' }) : null,
+          h('span', null, stepDisplayTitle(seg))),
+        h('span', { class: 'muted small' }, `${seg.duration_min} min`));
+    };
     const body = h('div', { class: 'dlg-body' });
     add(body, inline(b.summary || '', h('p', { class: 'muted' })));
     for (const [label, kinds] of [['Videos, animations and diagrams', ['video', 'manim', 'diagram']], ['Readings', ['reading']], ['Papers', ['paper']], ['Exercises', ['exercise']], ['Checks', ['quiz']], ['Pause and recap', ['break', 'recap']]]) {
@@ -2649,7 +2857,7 @@
           isPaperResource(r) ? h('button', {
             type: 'button', class: 'btn btn-small btn-ghost',
             onclick: () => openPaperFromRef({
-              arxiv_id_or_url: r.arxiv_id || undefined, url: r.url || undefined, title: r.title,
+              arxiv_id_or_url: r.arxiv_id || undefined, pdf_url: r.pdf_url || undefined, url: r.url || undefined, title: r.title,
               series_id: S.seriesId || undefined, lecture_id: S.lectureId || undefined, resource_id: r.resource_id || undefined,
             }),
           }, 'Read in Paper Reader') : null),
@@ -3262,7 +3470,26 @@
     const gapsOpen = openGaps();
 
     // --- FSRS Spaced-Repetition Deck & Diagnostic Probe -----------------------
-    add(inner, h('h1', { id: 'gaps-title' }, 'Gaps & Roadmap'), renderFsrsSection(), renderProbeSection());
+    const roadMetas = S.course.roadmap.map((r) => lectureProgressInfo(r.lecture_id));
+    const lecDoneTotal = roadMetas.filter((m) => m.state === 'completed').length;
+    const lecVisitedTotal = roadMetas.filter((m) => m.state === 'visited').length;
+    const secDoneTotal = roadMetas.reduce((n, m) => n + m.done, 0);
+    const secVisitedTotal = roadMetas.reduce((n, m) => n + Math.max(0, m.visited - m.done), 0);
+    const timeTotalS = Math.max(
+      (S.activity.stats && S.activity.stats.total_time_s) || 0,
+      roadMetas.reduce((n, m) => n + m.time_spent_s, 0),
+    );
+    const actionsTotal = (S.activity.stats && S.activity.stats.actions_count) || 0;
+    const summaryBar = h('div', { class: 'stats-summary-bar', id: 'gaps-stats-summary' },
+      h('span', { class: 'stats-summary-item' }, h('strong', null, formatDuration(timeTotalS)), 'time spent'),
+      h('span', { class: 'stats-summary-item' }, icon('check', 'ol-check'), h('strong', null, String(lecDoneTotal)), 'lessons done'),
+      h('span', { class: 'stats-summary-item' }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), h('strong', null, String(lecVisitedTotal)), 'lessons visited'),
+      h('span', { class: 'stats-summary-item' }, icon('check', 'ol-check'), h('strong', null, String(secDoneTotal)), 'sections done'),
+      secVisitedTotal > 0 ? h('span', { class: 'stats-summary-item' }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), h('strong', null, String(secVisitedTotal)), 'visited') : null,
+      h('span', { class: 'stats-summary-item' }, h('strong', null, String(actionsTotal)), 'actions'),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn btn-small', id: 'gaps-open-stats', onclick: () => openStatsDialog() }, 'View stats & activity'));
+    add(inner, h('h1', { id: 'gaps-title' }, 'Gaps & Roadmap'), summaryBar, renderFsrsSection(), renderProbeSection());
 
     // --- Reviews: the one thing to do next -----------------------------------
     add(inner, h('section', { 'aria-labelledby': 'reviews-title' },
@@ -3342,9 +3569,15 @@
         if (a.added_min) evo.push(h('span', { class: 'evo' }, `+${a.added_min} min`));
         if (a.overflow) evo.push(h('span', { class: 'evo' }, `${a.overflow} held`));
         // The sheet opens in the view the roadmap is in: Base shows the authored lecture only.
-        cards.push(h('button', { type: 'button', class: 'lec', dataset: { current: String(l.lecture_id === S.lectureId), status: l.status }, onclick: () => openLectureDetail(l.lecture_id, S.roadmapMode) },
+        const lp = lectureProgressInfo(l.lecture_id);
+        cards.push(h('button', { type: 'button', class: 'lec', dataset: { current: String(l.lecture_id === S.lectureId), status: l.status, progress: lp.state }, onclick: () => openLectureDetail(l.lecture_id, S.roadmapMode) },
           h('span', { class: 'lec-id' }, h('span', null, l.lecture_id),
-            h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'),
+            lp.state === 'completed'
+              ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, icon('check', ''), 'Done')
+              : lp.state === 'visited'
+                ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), lp.total ? `Visited · ${lp.done}/${lp.total}` : 'Visited')
+                : h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'),
+            lp.time_spent_s >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(lp.time_spent_s)) : null,
             l.lecture_id === S.lectureId ? h('span', { class: 'badge', dataset: { sev: 'primary' } }, 'Current') : null),
           h('span', { class: 'lec-title' }, lectureName(l)),
           h('span', { class: 'lec-evo' }, evo)));
@@ -3402,8 +3635,10 @@
     } catch (e) { toast(errorText(e)); return false; }
     if (gen !== S.seriesGen) return false; // the course was switched while this was loading
     stopPlayer();
+    flushStudyTime({ force: true });
     S.segmentId = null; S.detour = null; S.resume = null; S.scroll.clear();
     setLecture(id, l);
+    logClientAction('lecture_open', { lecture_id: id, label: `Opened ${id} · ${lectureName(l.base || l)}` });
     S.navGen += 1;
     for (const d of [$('lecture-dialog'), $('detail-dialog')]) if (d.open) d.close();
     S.detailLecture = null;
@@ -3433,13 +3668,19 @@
       for (const id of ph.lecture_ids) {
         const l = lectureMeta(id);
         const a = l.adjustments;
+        const lp = lectureProgressInfo(id);
         for (const s of supplementalFor(id, 'before', ['active', 'completed'])) add(list, supRow(s));
-        add(list, h('button', { type: 'button', class: 'lec-row', 'aria-current': String(id === S.lectureId), onclick: () => studyLecture(id) },
+        add(list, h('button', { type: 'button', class: 'lec-row', 'aria-current': String(id === S.lectureId), dataset: { lecture: id, progress: lp.state }, onclick: () => studyLecture(id) },
           h('span', { class: 'mono muted' }, id),
           h('span', null, lectureName(l)),
           h('span', { class: 'row', style: 'gap:4px;flex-wrap:nowrap' },
+            lp.time_spent_s >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(lp.time_spent_s)) : null,
             a.active ? h('span', { class: 'evo' }, `${a.active} for you`) : null,
-            h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'))));
+            lp.state === 'completed'
+              ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, icon('check', ''), 'Done')
+              : lp.state === 'visited'
+                ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), lp.total ? `Visited · ${lp.done}/${lp.total}` : 'Visited')
+                : h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'))));
         for (const s of supplementalFor(id, 'after', ['active', 'completed'])) add(list, supRow(s));
       }
     }
@@ -4935,6 +5176,7 @@
           dataset: { act: 'read-paper', proposition: p.proposition_id },
           onclick: () => openPaperFromRef({
             arxiv_id_or_url: c.arxiv_id || undefined,
+            pdf_url: c.pdf_url || undefined,
             url: c.url || undefined,
             title: c.title || undefined,
             year: c.year || undefined,
@@ -5707,6 +5949,16 @@
   const P = {
     papers: [], loaded: false, loading: false, listError: null, filterStatus: '',
     activeId: null, paper: null, pdfCached: false, pdfBlobUrl: null, pdfPaperId: null, pdfLoading: false, pdfError: null,
+    pdfBytes: null, pdfTicketUrl: null, pdfFetching: false, pdfViewMode: 'auto', pdfNumPages: null,
+    pdfScale: 'fit-width', pdfResolvedScale: 1,
+    pdfCanvasError: null, pdfDoc: null, pdfDocPaperId: null, pdfRenderGen: 0, pdfjsPromise: null, pdfWorkerBlobUrl: null,
+    pdfPageDims: new Map(), pdfRenderedPages: new Set(), pdfRenderTasks: new Map(),
+    pdfIO: null, pdfRO: null, pdfScrollTimer: null, pdfProgressTimer: null, pdfResizeTimer: null,
+    pdfOutline: null, pdfOutlineOpen: false,
+    pdfFindOpen: false, pdfFindQuery: '', pdfFindMatches: [], pdfFindIndex: -1, pdfTextCache: new Map(),
+    pdfSideOpen: (() => { try { return window.sessionStorage.getItem('ls.paperSide') !== 'closed'; } catch { return true; } })(),
+    pdfPinOpen: false, pdfStagePaperId: null, pdfStageDoc: null,
+    visitedSections: new Set(),
     fetchStatus: null,
     paperGen: 0, codeGen: 0, codeEditRev: 0, codeSaveOpId: 0,
     openingRef: false, openRefTitle: '', openRefSeq: 0,
@@ -5735,6 +5987,7 @@
         scaffold: makeScaffoldDraft(),
         propDraft: makePropDraft(),
         relDraft: makeRelDraft(),
+        visitedSections: new Set(),
       });
     }
     return P.paperDrafts.get(paperId);
@@ -5748,6 +6001,7 @@
       P.scaffold = makeScaffoldDraft();
       P.propDraft = makePropDraft();
       P.relDraft = makeRelDraft();
+      P.visitedSections = new Set();
       return;
     }
     P.notesDraft = entry.notesDraft;
@@ -5756,6 +6010,7 @@
     P.scaffold = entry.scaffold;
     P.propDraft = entry.propDraft;
     P.relDraft = entry.relDraft;
+    P.visitedSections = entry.visitedSections;
   }
 
   const pinnedPage = () => (Number.isInteger(P.pin.page) && P.pin.page >= 1 ? P.pin.page : null);
@@ -5822,35 +6077,260 @@
     return secs.find((s) => norm(s.title).includes(needle) || needle.includes(norm(s.title))) || null;
   }
 
+  const PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.4.120';
+  const PDFJS_CDN_URL = `${PDFJS_BASE}/build/pdf.min.js`;
+  const PDFJS_WORKER_URL = `${PDFJS_BASE}/build/pdf.worker.min.js`;
+  const PDF_ZOOM_STEPS = [0.5, 0.67, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.5, 3.0];
+  function hasPdfHeader(bytes) {
+    return bytes && bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+  }
+  function localPdfOrigin() {
+    const hostPort = S.course && S.course.host && Number.isInteger(S.course.host.local_http_port) && S.course.host.local_http_port > 0
+      ? S.course.host.local_http_port
+      : null;
+    if (hostPort) return `http://127.0.0.1:${hostPort}`;
+    if (window.location && /^https?:$/.test(window.location.protocol)) return window.location.origin;
+    return null;
+  }
+  function supportsCanvasPdf() {
+    try {
+      if (typeof document.createElement !== 'function') return false;
+      const c = document.createElement('canvas');
+      return Boolean(c && typeof c.getContext === 'function' && c.getContext('2d'));
+    } catch { return false; }
+  }
+  function nativePdfFrameBaseUrl() {
+    const isHttp = window.location && /^https?:$/.test(window.location.protocol);
+    if (!isHttp && P.pdfTicketUrl) return P.pdfTicketUrl;
+    return P.pdfBlobUrl || P.pdfTicketUrl || null;
+  }
+  async function ensurePdfWorkerSrc(lib) {
+    if (!lib || !lib.GlobalWorkerOptions) return;
+    if (P.pdfWorkerBlobUrl) {
+      lib.GlobalWorkerOptions.workerSrc = P.pdfWorkerBlobUrl;
+      return;
+    }
+    try {
+      const res = await fetch(PDFJS_WORKER_URL);
+      if (res && res.ok) {
+        const src = await res.text();
+        if (src && src.length > 1000) {
+          P.pdfWorkerBlobUrl = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+          lib.GlobalWorkerOptions.workerSrc = P.pdfWorkerBlobUrl;
+          return;
+        }
+      }
+    } catch { /* fall back to CDN URL */ }
+    lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+  }
+  function ensurePdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (P.pdfjsPromise) return P.pdfjsPromise;
+    P.pdfjsPromise = new Promise((resolve, reject) => {
+      if (typeof document.createElement !== 'function' || !document.head) {
+        reject(new Error('no_dom_head'));
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = PDFJS_CDN_URL;
+      script.async = true;
+      let done = false;
+      const timer = window.setTimeout(() => {
+        if (done) return;
+        done = true;
+        reject(new Error('pdfjs_timeout'));
+      }, 8000);
+      script.onload = async () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        if (window.pdfjsLib) {
+          await ensurePdfWorkerSrc(window.pdfjsLib);
+          resolve(window.pdfjsLib);
+        } else {
+          reject(new Error('pdfjs_missing'));
+        }
+      };
+      script.onerror = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        reject(new Error('pdfjs_load_failed'));
+      };
+      document.head.appendChild(script);
+    }).catch((err) => {
+      P.pdfjsPromise = null;
+      throw err;
+    });
+    return P.pdfjsPromise;
+  }
+
+  function removePdfSelPopover() {
+    if (typeof document.querySelectorAll !== 'function') return;
+    for (const el of document.querySelectorAll('.pdf-sel-popover')) {
+      try { el.remove(); } catch { /* ignore */ }
+    }
+  }
+  function cancelPdfPageTask(pageNum) {
+    const task = P.pdfRenderTasks.get(pageNum);
+    if (!task) return;
+    if (task.canvasTask && typeof task.canvasTask.cancel === 'function') {
+      try { task.canvasTask.cancel(); } catch { /* ignore */ }
+    }
+    if (task.textTask && typeof task.textTask.cancel === 'function') {
+      try { task.textTask.cancel(); } catch { /* ignore */ }
+    }
+    P.pdfRenderTasks.delete(pageNum);
+  }
+  function pausePdfCanvas() {
+    removePdfSelPopover();
+    for (const pageNum of [...P.pdfRenderTasks.keys()]) cancelPdfPageTask(pageNum);
+    if (P.pdfIO) { try { P.pdfIO.disconnect(); } catch { /* ignore */ } P.pdfIO = null; }
+    if (P.pdfRO) { try { P.pdfRO.disconnect(); } catch { /* ignore */ } P.pdfRO = null; }
+    if (P.pdfScrollTimer) { window.clearTimeout(P.pdfScrollTimer); P.pdfScrollTimer = null; }
+    if (P.pdfProgressTimer) { window.clearTimeout(P.pdfProgressTimer); P.pdfProgressTimer = null; }
+    if (P.pdfResizeTimer) { window.clearTimeout(P.pdfResizeTimer); P.pdfResizeTimer = null; }
+  }
+  function teardownPdfCanvas() {
+    pausePdfCanvas();
+    P.pdfRenderedPages.clear();
+    P.pdfPageDims.clear();
+    P.pdfTextCache.clear();
+    P.pdfOutline = null;
+    P.pdfFindMatches = [];
+    P.pdfFindIndex = -1;
+    P.pdfStagePaperId = null;
+    P.pdfStageDoc = null;
+    if (P.pdfDoc) {
+      const doc = P.pdfDoc;
+      P.pdfDoc = null;
+      P.pdfDocPaperId = null;
+      try { if (typeof doc.cleanup === 'function') doc.cleanup(); } catch { /* ignore */ }
+      try { if (typeof doc.destroy === 'function') doc.destroy(); } catch { /* ignore */ }
+    }
+    P.pdfRenderGen += 1;
+  }
   function revokePaperBlob() {
     if (P.pdfBlobUrl) {
       try { URL.revokeObjectURL(P.pdfBlobUrl); } catch { /* ignore */ }
       P.pdfBlobUrl = null;
-      P.pdfPaperId = null;
     }
+    P.pdfPaperId = null;
+    teardownPdfCanvas();
+    P.pdfBytes = null;
+    P.pdfTicketUrl = null;
+    P.pdfNumPages = null;
+    P.pdfCanvasError = null;
   }
 
   async function loadPaperPdf(paperId, paperGen = P.paperGen) {
     if (!paperId) return;
-    if (P.pdfPaperId === paperId && P.pdfBlobUrl) return;
+    if (P.pdfPaperId === paperId && (P.pdfBlobUrl || P.pdfTicketUrl)) return;
     if (P.pdfLoading && P.pdfLoadingId === paperId && P.pdfLoadingGen === paperGen) return;
     revokePaperBlob();
     P.pdfLoading = true; P.pdfLoadingId = paperId; P.pdfLoadingGen = paperGen; P.pdfError = null;
     if (S.layout === 'papers' && P.activeId === paperId && P.paperGen === paperGen) renderPaperPdf();
     try {
-      const res = await rawPost('/api/papers/pdf', { paper_id: paperId });
-      if (!res.ok) throw new Error(`http_${res.status}`);
-      const blob = await res.blob();
+      let bytes = null;
+      let blob = null;
+      try {
+        const res = await rawPost('/api/papers/pdf', { paper_id: paperId });
+        if (res && res.ok) {
+          if (typeof res.arrayBuffer === 'function') {
+            const ab = await res.arrayBuffer();
+            if (ab) bytes = new Uint8Array(ab);
+          }
+          if (bytes) {
+            blob = new Blob([bytes], { type: 'application/pdf' });
+          } else if (typeof res.blob === 'function') {
+            const rawBlob = await res.blob();
+            blob = rawBlob && rawBlob.type === 'application/pdf' ? rawBlob : new Blob([rawBlob], { type: 'application/pdf' });
+          }
+        }
+      } catch { /* fall through to ticket recovery */ }
+
+      const isHttp = window.location && /^https?:$/.test(window.location.protocol);
+      const needsTicket = supportsCanvasPdf() || !isHttp || !blob || (bytes && !hasPdfHeader(bytes));
+      let ticketUrl = null;
+      if (needsTicket) {
+        const origin = localPdfOrigin();
+        if (origin) {
+          try {
+            const tRes = await api('/api/papers/pdf/ticket', { paper_id: paperId });
+            if (tRes && tRes.ticket) ticketUrl = `${origin}/api/papers/pdf-view?ticket=${encodeURIComponent(tRes.ticket)}`;
+          } catch { /* ticket optional when blob works */ }
+        }
+      }
+      if ((!blob || (bytes && !hasPdfHeader(bytes))) && ticketUrl) {
+        const tFetch = await fetch(ticketUrl);
+        if (tFetch && tFetch.ok) {
+          const ab = await tFetch.arrayBuffer();
+          const tBytes = new Uint8Array(ab);
+          if (hasPdfHeader(tBytes)) {
+            bytes = tBytes;
+            blob = new Blob([bytes], { type: 'application/pdf' });
+          }
+        }
+      }
+      if (!blob && !ticketUrl) throw new Error('pdf_load_failed');
       if (P.activeId !== paperId || P.paperGen !== paperGen) return;
-      const url = URL.createObjectURL(blob);
+      const url = blob ? URL.createObjectURL(blob) : null;
       revokePaperBlob();
       P.pdfBlobUrl = url;
+      P.pdfBytes = bytes && hasPdfHeader(bytes) ? bytes : null;
+      P.pdfTicketUrl = ticketUrl;
       P.pdfPaperId = paperId;
+      if (typeof logClientAction === 'function') {
+        logClientAction('paper_pdf_view', { paper_id: paperId, label: (P.paper && P.paper.title) || paperId });
+      }
     } catch {
-      if (P.activeId === paperId && P.paperGen === paperGen) P.pdfError = 'Could not load the cached PDF. Upload a local .pdf file instead.';
+      if (P.activeId === paperId && P.paperGen === paperGen) P.pdfError = 'Could not load the cached PDF. Try Fetch PDF or upload a local .pdf file.';
     } finally {
       if (P.pdfLoadingId === paperId && P.pdfLoadingGen === paperGen) { P.pdfLoadingId = null; P.pdfLoadingGen = null; }
       if (P.activeId === paperId && P.paperGen === paperGen) { P.pdfLoading = false; if (S.layout === 'papers') renderPaperPdf(); }
+    }
+  }
+
+  async function fetchPaperPdf(paperId) {
+    const paper = P.paper && P.paper.paper_id === paperId ? P.paper : null;
+    if (!paperId || !paper || P.pdfFetching) return;
+    const gen = P.paperGen;
+    P.pdfFetching = true;
+    P.pdfError = null;
+    P.fetchStatus = null;
+    if (S.layout === 'papers') renderPaperPdf();
+    try {
+      const payload = omitEmpty({
+        paper_id: paperId,
+        arxiv_id_or_url: paper.arxiv_id || undefined,
+        pdf_url: paper.pdf_url || undefined,
+        fetch_remote: true,
+        fetch_pdf: true,
+      });
+      const res = await api('/api/papers/open', payload);
+      if (P.activeId !== paperId || P.paperGen !== gen) return;
+      P.paper = res.paper || P.paper;
+      P.fetchStatus = res.fetch_status || null;
+      P.pdfCached = Boolean(res.paper && res.paper.pdf_local);
+      const idx = P.papers.findIndex((x) => x && x.paper_id === paperId);
+      if (idx >= 0 && res.paper) P.papers[idx] = res.paper;
+      if (P.pdfCached) {
+        revokePaperBlob();
+        await loadPaperPdf(paperId, gen);
+        toast('PDF fetched and cached locally.');
+      } else {
+        P.pdfError = (res.fetch_status && res.fetch_status.manual_hint) || 'Could not fetch the PDF automatically. You can upload a local .pdf file instead.';
+      }
+    } catch (e) {
+      if (P.activeId === paperId && P.paperGen === gen) {
+        P.pdfError = errorText(e);
+        toast(P.pdfError);
+      }
+    } finally {
+      if (P.activeId === paperId && P.paperGen === gen) {
+        P.pdfFetching = false;
+        if (S.layout === 'papers') renderPaperPdf();
+      }
     }
   }
 
@@ -6140,10 +6620,11 @@
     renderPapers();
     try {
       const isArxiv = isArxivRef(val);
-      const isPdf = !isArxiv && isExplicitPdfUrl(val);
+      const derivedPdf = !isArxiv ? derivePdfUrl(val) : null;
+      const isPdf = !isArxiv && (isExplicitPdfUrl(val) || Boolean(derivedPdf));
       const payload = omitEmpty({
-        arxiv_id_or_url: val && !isPdf ? val : undefined,
-        pdf_url: isPdf ? val : undefined,
+        arxiv_id_or_url: val && (!isPdf || derivedPdf) ? val : undefined,
+        pdf_url: derivedPdf || (isPdf ? val : undefined),
         title: title || undefined,
         fetch_remote: Boolean(val),
         ...(isArxiv || isPdf ? { fetch_pdf: true } : {}),
@@ -6166,10 +6647,11 @@
     const urlStr = typeof ref.url === 'string' ? ref.url.trim() : '';
     const refPdfUrl = typeof ref.pdf_url === 'string' ? ref.pdf_url.trim() : '';
     const isArxiv = isArxivRef(ref.arxiv_id_or_url) || isArxivRef(urlStr);
-    const isPdf = Boolean(refPdfUrl) || (!isArxiv && isExplicitPdfUrl(urlStr));
+    const derivedPdf = !isArxiv && !refPdfUrl ? derivePdfUrl(urlStr) : null;
+    const isPdf = Boolean(refPdfUrl) || Boolean(derivedPdf) || (!isArxiv && isExplicitPdfUrl(urlStr));
     const payload = omitEmpty({
       arxiv_id_or_url: ref.arxiv_id_or_url || (isArxiv ? urlStr : undefined),
-      pdf_url: refPdfUrl || (!isArxiv && isExplicitPdfUrl(urlStr) ? urlStr : undefined),
+      pdf_url: refPdfUrl || derivedPdf || (!isArxiv && isExplicitPdfUrl(urlStr) ? urlStr : undefined),
       url: !isArxiv && urlStr && !isExplicitPdfUrl(urlStr) ? urlStr : undefined,
       title: ref.title || undefined,
       authors: Array.isArray(ref.authors) ? ref.authors : undefined,
@@ -6215,6 +6697,18 @@
     if (!P.activeId && !P.openingRef && firstReadable) await selectPaper(firstReadable.paper_id);
   }
 
+  function setPaperSideOpen(open) {
+    P.pdfSideOpen = Boolean(open);
+    try { window.sessionStorage.setItem('ls.paperSide', P.pdfSideOpen ? 'open' : 'closed'); } catch { /* ignore */ }
+    const split = $('paper-split');
+    if (split) split.dataset.side = P.pdfSideOpen ? 'open' : 'closed';
+    const btn = $('paper-sidebar-toggle');
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(!P.pdfSideOpen));
+      btn.textContent = P.pdfSideOpen ? 'Expand reader' : 'Show sidebar';
+    }
+  }
+
   function buildPapersShell() {
     if ($('paper-bar')) return;
     const tabs = [['probe', 'Probe'], ['notes', 'Notes & Propositions'], ['code', 'Implement & Code'], ['related', 'Related Papers']];
@@ -6235,19 +6729,48 @@
       const btn = $(`paper-tab-${next}`);
       if (btn) btn.focus();
     });
+    const resizer = h('div', {
+      class: 'paper-split-resizer', id: 'paper-split-resizer', role: 'separator',
+      'aria-orientation': 'vertical', 'aria-label': 'Resize co-reading sidebar',
+      'aria-valuemin': '260', 'aria-valuemax': '560', 'aria-valuenow': '360', tabindex: '0',
+    });
+    const split = h('div', { class: 'paper-split', id: 'paper-split', hidden: true, dataset: { side: P.pdfSideOpen ? 'open' : 'closed' } },
+      h('div', { class: 'paper-left', id: 'paper-left' },
+        h('div', { id: 'paper-brief-slot' }),
+        h('div', { class: 'paper-pdf-wrap', id: 'paper-pdf-slot' }),
+        h('div', { id: 'paper-pin-slot' })),
+      resizer,
+      h('aside', { class: 'paper-right', id: 'paper-right', 'aria-label': 'Co-reading sidebar' },
+        tablist,
+        h('div', { class: 'paper-pane', id: 'paper-pane', role: 'tabpanel' })));
+    try {
+      const savedW = parseInt(window.sessionStorage.getItem('ls.paperSideW') || '', 10);
+      if (Number.isInteger(savedW) && savedW >= 260 && savedW <= 560) {
+        split.style.setProperty('--paper-side-w', `${savedW}px`);
+        resizer.setAttribute('aria-valuenow', String(savedW));
+      }
+    } catch { /* ignore */ }
+    if (typeof dragResize === 'function') {
+      dragResize(resizer, ({ x, delta }) => {
+        const rect = split.getBoundingClientRect();
+        const rightEl = $('paper-right');
+        const cur = rightEl ? rightEl.getBoundingClientRect().width : 360;
+        const w = delta ? cur - delta : rect.right - x;
+        const clamped = Math.round(Math.max(260, Math.min(560, w)));
+        split.style.setProperty('--paper-side-w', `${clamped}px`);
+        resizer.setAttribute('aria-valuenow', String(clamped));
+        try { window.sessionStorage.setItem('ls.paperSideW', String(clamped)); } catch { /* ignore */ }
+      });
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', handlePaperKeydown);
+    }
     add($('papers'),
       h('div', { class: 'paper-bar', id: 'paper-bar' }),
       h('div', { class: 'paper-add-bar', id: 'paper-add-bar', hidden: true }),
       h('div', { class: 'paper-unreadable-list', id: 'paper-unreadable-list', hidden: true }),
       h('div', { id: 'paper-landing-slot' }),
-      h('div', { class: 'paper-split', id: 'paper-split', hidden: true },
-        h('div', { class: 'paper-left', id: 'paper-left' },
-          h('div', { id: 'paper-brief-slot' }),
-          h('div', { class: 'paper-pdf-wrap', id: 'paper-pdf-slot' }),
-          h('div', { class: 'paper-pinboard', id: 'paper-pin-slot' })),
-        h('aside', { class: 'paper-right', id: 'paper-right', 'aria-label': 'Co-reading sidebar' },
-          tablist,
-          h('div', { class: 'paper-pane', id: 'paper-pane', role: 'tabpanel' }))));
+      split);
   }
 
   function currentProgressFor(paperId) {
@@ -6323,17 +6846,17 @@
     P.progressChains.set(paperId, chain);
   }
 
-  function setPdfFrameSrc(frame, blobUrl, page, { forceReload = false } = {}) {
+  function setPdfFrameSrc(frame, baseUrl, page, { forceReload = false } = {}) {
     const p = Math.max(1, parseInt(page, 10) || 1);
-    const target = `${blobUrl}#page=${p}`;
+    const target = `${baseUrl}#page=${p}`;
     const cur = frame.getAttribute('src') || '';
     if (cur === target && !forceReload) return;
-    const sameDoc = cur.split('#')[0] === blobUrl;
+    const sameDoc = cur.split('#')[0] === baseUrl;
     if (sameDoc && cur !== '' && frame.parentNode) {
       // Replace the iframe element so built-in PDF viewers honor a hash-only #page jump.
       const fresh = h('iframe', {
         id: 'paper-pdf-frame', class: 'pdf-frame', title: 'PDF Viewer',
-        src: target, dataset: { paperId: frame.dataset.paperId || '', blobUrl, page: String(p) },
+        src: target, dataset: { paperId: frame.dataset.paperId || '', blobUrl: frame.dataset.blobUrl || baseUrl, page: String(p) },
       });
       if (typeof frame.replaceWith === 'function') frame.replaceWith(fresh);
       else { const parent = frame.parentNode; parent.removeChild(frame); parent.appendChild(fresh); }
@@ -6344,9 +6867,735 @@
   }
 
   function syncPdfFramePage(forceReload = false) {
+    const stage = $('paper-pdf-stage');
+    if (stage && P.paper && P.pdfDoc && P.pdfViewMode !== 'native' && !P.pdfCanvasError && supportsCanvasPdf()) {
+      scrollToPdfPage(pinnedPage() || 1, { behavior: forceReload ? 'auto' : undefined });
+      updatePdfToolbarControls();
+      return;
+    }
     const frame = $('paper-pdf-frame');
-    if (!frame || !P.pdfBlobUrl) return;
-    setPdfFrameSrc(frame, P.pdfBlobUrl, pinnedPage() || 1, { forceReload });
+    const baseUrl = nativePdfFrameBaseUrl();
+    if (!frame || !baseUrl) return;
+    setPdfFrameSrc(frame, baseUrl, pinnedPage() || 1, { forceReload });
+  }
+
+  function computePdfScale(baseW, baseH, stageEl) {
+    const w = Math.max(240, (stageEl && stageEl.clientWidth) ? stageEl.clientWidth - 36 : 760);
+    const hPx = Math.max(240, (stageEl && stageEl.clientHeight) ? stageEl.clientHeight - 28 : 640);
+    if (P.pdfScale === 'fit-width' || P.pdfScale === 'fit') {
+      return Math.max(0.5, Math.min(3.0, w / Math.max(1, baseW)));
+    }
+    if (P.pdfScale === 'fit-page') {
+      return Math.max(0.5, Math.min(3.0, Math.min(w / Math.max(1, baseW), hPx / Math.max(1, baseH))));
+    }
+    const num = Number(P.pdfScale);
+    return Number.isFinite(num) ? Math.max(0.5, Math.min(3.0, num)) : 1.0;
+  }
+
+  function stepPdfZoom(dir) {
+    const cur = Number.isFinite(P.pdfResolvedScale) && P.pdfResolvedScale > 0 ? P.pdfResolvedScale : 1.0;
+    if (dir > 0) {
+      const next = PDF_ZOOM_STEPS.find((s) => s > cur + 0.03) || PDF_ZOOM_STEPS[PDF_ZOOM_STEPS.length - 1];
+      P.pdfScale = next;
+    } else {
+      const lower = PDF_ZOOM_STEPS.filter((s) => s < cur - 0.03);
+      P.pdfScale = lower.length ? lower[lower.length - 1] : PDF_ZOOM_STEPS[0];
+    }
+    applyPdfZoomAndResize();
+  }
+
+  function setPdfZoomMode(mode) {
+    P.pdfScale = mode;
+    applyPdfZoomAndResize();
+  }
+
+  function updatePdfToolbarControls() {
+    const total = P.pdfNumPages || (P.paper && P.paper.reading_progress && P.paper.reading_progress.total_pages) || null;
+    const pg = pinnedPage() || 1;
+    const prevBtn = $('paper-pdf-prev');
+    const nextBtn = $('paper-pdf-next');
+    if (prevBtn) prevBtn.disabled = pg <= 1;
+    if (nextBtn) nextBtn.disabled = Boolean(total && pg >= total);
+    const zoomLbl = $('paper-pdf-zoom-label');
+    if (zoomLbl) zoomLbl.textContent = `${Math.round((P.pdfResolvedScale || 1) * 100)}%`;
+    const fwBtn = $('paper-pdf-fit-width');
+    const fpBtn = $('paper-pdf-fit-page');
+    if (fwBtn) fwBtn.setAttribute('aria-pressed', String(P.pdfScale === 'fit-width' || P.pdfScale === 'fit'));
+    if (fpBtn) fpBtn.setAttribute('aria-pressed', String(P.pdfScale === 'fit-page'));
+    const findCount = $('paper-pdf-find-count');
+    if (findCount) {
+      findCount.textContent = P.pdfFindQuery
+        ? (P.pdfFindMatches.length ? `${P.pdfFindIndex + 1} / ${P.pdfFindMatches.length}` : '0 / 0')
+        : '';
+    }
+    const pageIn = $('paper-page');
+    if (pageIn && document.activeElement !== pageIn && pinnedPage() !== null) pageIn.value = String(pinnedPage());
+    const totalIn = $('paper-total-pages');
+    if (totalIn && document.activeElement !== totalIn && total != null) totalIn.value = String(total);
+    const pinChip = $('paper-pin-chip');
+    if (pinChip) {
+      const anchor = [pinnedPage() !== null ? `p. ${pinnedPage()}` : '', (P.pin.section || '').trim()].filter(Boolean).join(' · ') || 'No page pinned';
+      pinChip.textContent = anchor;
+    }
+  }
+
+  function evictDistantPdfPages(centerPage) {
+    const stage = $('paper-pdf-stage');
+    if (!stage) return;
+    for (const p of [...P.pdfRenderedPages]) {
+      if (Math.abs(p - centerPage) <= 5) continue;
+      cancelPdfPageTask(p);
+      const slot = stage.querySelector(`.pdf-page-slot[data-page="${p}"]`);
+      if (slot) {
+        const c = slot.querySelector('canvas');
+        if (c) { c.width = 0; c.height = 0; c.remove(); }
+        const tl = slot.querySelector('.pdf-text-layer');
+        if (tl) clear(tl);
+        const al = slot.querySelector('.pdf-annot-layer');
+        if (al) clear(al);
+        const pill = slot.querySelector('.pdf-page-num-pill');
+        if (pill) pill.hidden = false;
+      }
+      P.pdfRenderedPages.delete(p);
+    }
+  }
+
+  function applyPdfZoomAndResize() {
+    const stage = $('paper-pdf-stage');
+    const doc = P.pdfDoc;
+    if (!stage || !doc) return;
+    const baseDims = P.pdfPageDims.get(1) || { width: 612, height: 792 };
+    const prevTopRatio = stage.scrollHeight > 0 ? stage.scrollTop / stage.scrollHeight : 0;
+    const nextScale = computePdfScale(baseDims.width, baseDims.height, stage);
+    P.pdfResolvedScale = nextScale;
+    const total = doc.numPages || 1;
+    for (let i = 1; i <= total; i += 1) {
+      const d = P.pdfPageDims.get(i) || baseDims;
+      const slot = stage.querySelector(`.pdf-page-slot[data-page="${i}"]`);
+      if (!slot) continue;
+      slot.style.width = `${Math.floor(d.width * nextScale)}px`;
+      slot.style.height = `${Math.floor(d.height * nextScale)}px`;
+    }
+    if (stage.scrollHeight > 0) stage.scrollTop = Math.round(prevTopRatio * stage.scrollHeight);
+    for (const p of [...P.pdfRenderedPages]) {
+      cancelPdfPageTask(p);
+    }
+    P.pdfRenderedPages.clear();
+    updatePdfToolbarControls();
+    renderVisiblePdfPages();
+  }
+
+  function findMostVisiblePdfPage() {
+    const stage = $('paper-pdf-stage');
+    if (!stage) return pinnedPage() || 1;
+    const targetY = (stage.scrollTop || 0) + Math.min(180, (stage.clientHeight || 600) * 0.25);
+    let best = 1;
+    let bestDist = Infinity;
+    const slots = stage.querySelectorAll('.pdf-page-slot');
+    for (const s of slots) {
+      const top = s.offsetTop || 0;
+      const hPx = s.offsetHeight || 0;
+      const p = parseInt(s.dataset.page, 10) || 1;
+      if (targetY >= top && targetY <= top + hPx) return p;
+      const dist = Math.abs(top - targetY);
+      if (dist < bestDist) { bestDist = dist; best = p; }
+    }
+    return best;
+  }
+
+  function renderVisiblePdfPages() {
+    const stage = $('paper-pdf-stage');
+    if (!stage || !P.pdfDoc) return;
+    const center = findMostVisiblePdfPage();
+    const total = P.pdfDoc.numPages || 1;
+    const start = Math.max(1, center - 2);
+    const end = Math.min(total, center + 3);
+    for (let p = start; p <= end; p += 1) {
+      if (!P.pdfRenderedPages.has(p) && !P.pdfRenderTasks.has(p)) renderPdfPageSlot(p);
+    }
+    evictDistantPdfPages(center);
+  }
+
+  function scrollToPdfPage(pageNum, { behavior } = {}) {
+    const total = P.pdfNumPages || (P.pdfDoc && P.pdfDoc.numPages) || 1;
+    const target = Math.max(1, Math.min(total, parseInt(pageNum, 10) || 1));
+    const stage = $('paper-pdf-stage');
+    if (!stage) return;
+    const slot = stage.querySelector(`.pdf-page-slot[data-page="${target}"]`);
+    if (slot) {
+      const top = Math.max(0, (slot.offsetTop || 0) - 8);
+      if (typeof stage.scrollTo === 'function') {
+        stage.scrollTo({ top, behavior: behavior || (REDUCED_MOTION.matches ? 'auto' : 'smooth') });
+      } else {
+        stage.scrollTop = top;
+      }
+    }
+    if (!P.pdfRenderedPages.has(target)) renderPdfPageSlot(target);
+    evictDistantPdfPages(target);
+    updatePdfToolbarControls();
+  }
+
+  function applyFindHighlightsOnPage(pageNum) {
+    const stage = $('paper-pdf-stage');
+    if (!stage) return;
+    const tl = stage.querySelector(`.pdf-page-slot[data-page="${pageNum}"] .pdf-text-layer`);
+    if (!tl) return;
+    const q = (P.pdfFindQuery || '').trim().toLowerCase();
+    for (const sp of tl.querySelectorAll('span')) {
+      sp.classList.remove('pdf-find-hit', 'is-current');
+      if (!q) continue;
+      const txt = (sp.textContent || '').toLowerCase();
+      if (txt && txt.includes(q)) {
+        sp.classList.add('pdf-find-hit');
+        const curMatch = P.pdfFindMatches[P.pdfFindIndex];
+        if (curMatch && curMatch.page === pageNum) sp.classList.add('is-current');
+      }
+    }
+  }
+
+  async function renderPdfPageAnnotations(doc, page, viewport, annotEl) {
+    if (!annotEl || typeof page.getAnnotations !== 'function') return;
+    try {
+      const annots = await page.getAnnotations();
+      if (!Array.isArray(annots) || !annots.length) return;
+      clear(annotEl);
+      for (const a of annots) {
+        if (!a || a.subtype !== 'Link' || !Array.isArray(a.rect) || a.rect.length < 4) continue;
+        const rect = viewport.convertToViewportRectangle ? viewport.convertToViewportRectangle(a.rect) : null;
+        if (!rect) continue;
+        const left = Math.min(rect[0], rect[2]);
+        const top = Math.min(rect[1], rect[3]);
+        const w = Math.abs(rect[2] - rect[0]);
+        const hPx = Math.abs(rect[3] - rect[1]);
+        if (w < 2 || hPx < 2) continue;
+        const style = `left:${left.toFixed(1)}px;top:${top.toFixed(1)}px;width:${w.toFixed(1)}px;height:${hPx.toFixed(1)}px;`;
+        if (a.url && /^https?:\/\//i.test(a.url)) {
+          add(annotEl, h('a', {
+            class: 'pdf-annot-link', href: a.url, target: '_blank', rel: 'noopener noreferrer',
+            title: a.url, style,
+            onclick: (e) => {
+              const bridge = window.sidecar || sc;
+              if (bridge && bridge.ui && typeof bridge.ui.openExternal === 'function') {
+                e.preventDefault();
+                bridge.ui.openExternal(a.url);
+              }
+            },
+          }));
+        } else if (a.dest) {
+          add(annotEl, h('button', {
+            type: 'button', class: 'pdf-annot-link', 'aria-label': 'Jump to internal PDF link', style,
+            onclick: async () => {
+              const p = await resolvePdfDestPage(doc, a.dest);
+              if (p) {
+                P.pin.page = p;
+                scrollToPdfPage(p);
+                updatePaperProgress({ current_page: p }, { fromPin: true });
+              }
+            },
+          }));
+        }
+      }
+    } catch { /* annotations are optional */ }
+  }
+
+  async function resolvePdfDestPage(doc, dest) {
+    if (!doc || !dest) return null;
+    try {
+      let arr = dest;
+      if (typeof dest === 'string' && typeof doc.getDestination === 'function') {
+        arr = await doc.getDestination(dest);
+      }
+      if (!Array.isArray(arr) || !arr[0]) return null;
+      if (typeof arr[0] === 'number') return arr[0] + 1;
+      if (typeof doc.getPageIndex === 'function') {
+        return (await doc.getPageIndex(arr[0])) + 1;
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  async function renderPdfPageSlot(pageNum) {
+    const doc = P.pdfDoc;
+    const stage = $('paper-pdf-stage');
+    if (!doc || !stage || P.pdfViewMode === 'native' || P.pdfCanvasError) return;
+    const slot = stage.querySelector(`.pdf-page-slot[data-page="${pageNum}"]`);
+    if (!slot) return;
+    cancelPdfPageTask(pageNum);
+    const paperId = P.activeId;
+    const pGen = P.paperGen;
+    const rGen = P.pdfRenderGen;
+    const taskRecord = { canvasTask: null, textTask: null };
+    P.pdfRenderTasks.set(pageNum, taskRecord);
+    try {
+      const page = await doc.getPage(pageNum);
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen || P.pdfDoc !== doc) return;
+      const baseVp = page.getViewport({ scale: 1 });
+      const prevDims = P.pdfPageDims.get(pageNum);
+      P.pdfPageDims.set(pageNum, { width: baseVp.width, height: baseVp.height });
+      const scale = P.pdfResolvedScale || computePdfScale(baseVp.width, baseVp.height, stage);
+      const viewport = page.getViewport({ scale });
+      const cssW = Math.floor(viewport.width);
+      const cssH = Math.floor(viewport.height);
+      if (!prevDims || Math.abs(prevDims.width - baseVp.width) > 1 || Math.abs(prevDims.height - baseVp.height) > 1) {
+        slot.style.width = `${cssW}px`;
+        slot.style.height = `${cssH}px`;
+      } else {
+        slot.style.width = `${cssW}px`;
+        slot.style.height = `${cssH}px`;
+      }
+      const maxAreaScale = Math.sqrt(16_000_000 / Math.max(1, viewport.width * viewport.height));
+      const maxDimScale = 4096 / Math.max(1, viewport.width, viewport.height);
+      const outputScale = Math.max(1, Math.min(window.devicePixelRatio || 1, maxAreaScale, maxDimScale));
+
+      let canvas = slot.querySelector('canvas');
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        slot.prepend(canvas);
+      }
+      canvas.width = Math.floor(viewport.width * outputScale);
+      canvas.height = Math.floor(viewport.height * outputScale);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+      const ctx = canvas.getContext('2d');
+      const renderParams = {
+        canvasContext: ctx,
+        viewport,
+        ...(outputScale !== 1 ? { transform: [outputScale, 0, 0, outputScale, 0, 0] } : {}),
+      };
+      const canvasTask = page.render(renderParams);
+      taskRecord.canvasTask = canvasTask;
+      await canvasTask.promise;
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen || P.pdfDoc !== doc) return;
+
+      const pill = slot.querySelector('.pdf-page-num-pill');
+      if (pill) pill.hidden = true;
+      P.pdfRenderedPages.add(pageNum);
+
+      // Selectable text layer (PDF.js v3.4.120).
+      const textLayer = slot.querySelector('.pdf-text-layer');
+      if (textLayer && window.pdfjsLib && typeof window.pdfjsLib.renderTextLayer === 'function') {
+        clear(textLayer);
+        textLayer.style.setProperty('--scale-factor', String(viewport.scale));
+        textLayer.style.width = `${cssW}px`;
+        textLayer.style.height = `${cssH}px`;
+        try {
+          const textContentSource = typeof page.streamTextContent === 'function'
+            ? page.streamTextContent()
+            : await page.getTextContent();
+          const tTask = window.pdfjsLib.renderTextLayer({
+            textContentSource,
+            container: textLayer,
+            viewport,
+            textDivs: [],
+          });
+          taskRecord.textTask = tTask;
+          if (tTask && tTask.promise) await tTask.promise;
+        } catch { /* cancelled or optional text layer error */ }
+      }
+      applyFindHighlightsOnPage(pageNum);
+
+      const annotLayer = slot.querySelector('.pdf-annot-layer');
+      if (annotLayer) renderPdfPageAnnotations(doc, page, viewport, annotLayer);
+    } catch (e) {
+      if (e && (e.name === 'RenderingCancelledException' || /cancel/i.test(String(e.message || '')))) return;
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      P.pdfCanvasError = 'Canvas PDF renderer unavailable; using built-in viewer.';
+      renderPaperPdf();
+    } finally {
+      if (P.pdfRenderTasks.get(pageNum) === taskRecord) P.pdfRenderTasks.delete(pageNum);
+    }
+  }
+
+  async function loadPdfOutline(doc) {
+    if (!doc || typeof doc.getOutline !== 'function') { P.pdfOutline = []; return; }
+    try {
+      const raw = await doc.getOutline();
+      const flat = [];
+      const walk = (items, lvl) => {
+        if (!Array.isArray(items) || lvl > 3) return;
+        for (const it of items) {
+          if (!it || typeof it.title !== 'string') continue;
+          flat.push({ title: it.title.trim() || 'Untitled', dest: it.dest || null, url: it.url || null, level: lvl });
+          if (Array.isArray(it.items) && it.items.length) walk(it.items, lvl + 1);
+          if (flat.length >= 250) break;
+        }
+      };
+      walk(raw || [], 0);
+      P.pdfOutline = flat;
+    } catch {
+      P.pdfOutline = [];
+    }
+    if (P.pdfOutlineOpen) renderPdfOutlineDrawer();
+  }
+
+  function renderPdfOutlineDrawer() {
+    const drawer = $('paper-pdf-outline-drawer');
+    if (!drawer) return;
+    drawer.hidden = !P.pdfOutlineOpen;
+    if (!P.pdfOutlineOpen) return;
+    const doc = P.pdfDoc;
+    const pdfItems = Array.isArray(P.pdfOutline) ? P.pdfOutline : [];
+    const secItems = (P.paper && Array.isArray(P.paper.sections)) ? P.paper.sections : [];
+    const head = h('div', { class: 'pdf-outline-head' },
+      h('span', null, 'Contents'),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Close outline', onclick: () => { P.pdfOutlineOpen = false; renderPdfOutlineDrawer(); } }, '×'));
+    const list = [];
+    if (pdfItems.length) {
+      for (const it of pdfItems) {
+        list.push(h('button', {
+          type: 'button', class: 'pdf-outline-item', style: `--lvl:${it.level}`,
+          onclick: async () => {
+            if (it.dest && doc) {
+              const p = await resolvePdfDestPage(doc, it.dest);
+              if (p) {
+                P.pin.page = p;
+                scrollToPdfPage(p);
+                updatePaperProgress({ current_page: p }, { fromPin: true });
+              }
+            }
+          },
+        }, it.title));
+      }
+    } else if (secItems.length) {
+      for (const s of secItems) {
+        list.push(h('button', {
+          type: 'button', class: 'pdf-outline-item', style: '--lvl:0',
+          onclick: () => {
+            P.pin.section = s.title || s.section_id;
+            P.activeSectionId = s.section_id;
+            if (Number.isInteger(s.page) && s.page >= 1) {
+              P.pin.page = s.page;
+              scrollToPdfPage(s.page);
+              updatePaperProgress({ current_page: s.page }, { fromPin: true });
+            }
+            renderPaperBrief();
+            renderPaperPinboard();
+          },
+        }, `${s.page ? `p.${s.page} · ` : ''}${s.title}`));
+      }
+    } else {
+      list.push(h('p', { class: 'muted small', style: 'padding:6px 4px' }, 'No table of contents found in this PDF.'));
+    }
+    add(clear(drawer), head, list);
+  }
+
+  async function runPdfFind(query, { jumpDir = 0 } = {}) {
+    const q = String(query || '').trim();
+    if (q !== P.pdfFindQuery) {
+      P.pdfFindQuery = q;
+      P.pdfFindMatches = [];
+      P.pdfFindIndex = -1;
+      if (!q) {
+        for (const p of P.pdfRenderedPages) applyFindHighlightsOnPage(p);
+        updatePdfToolbarControls();
+        return;
+      }
+      const doc = P.pdfDoc;
+      if (!doc) return;
+      const needle = q.toLowerCase();
+      const total = doc.numPages || 0;
+      const paperId = P.activeId;
+      for (let p = 1; p <= total; p += 1) {
+        if (P.activeId !== paperId || P.pdfFindQuery !== q) return;
+        let text = P.pdfTextCache.get(p);
+        if (text === undefined) {
+          try {
+            const page = await doc.getPage(p);
+            const tc = await page.getTextContent();
+            text = (tc.items || []).map((it) => it.str || '').join(' ');
+          } catch { text = ''; }
+          P.pdfTextCache.set(p, text);
+        }
+        const hay = text.toLowerCase();
+        let idx = hay.indexOf(needle);
+        while (idx !== -1 && P.pdfFindMatches.length < 500) {
+          P.pdfFindMatches.push({ page: p, index: idx });
+          idx = hay.indexOf(needle, idx + needle.length);
+        }
+      }
+      if (P.pdfFindMatches.length) P.pdfFindIndex = 0;
+    } else if (P.pdfFindMatches.length && jumpDir !== 0) {
+      P.pdfFindIndex = (P.pdfFindIndex + jumpDir + P.pdfFindMatches.length) % P.pdfFindMatches.length;
+    }
+    for (const p of P.pdfRenderedPages) applyFindHighlightsOnPage(p);
+    if (P.pdfFindIndex >= 0 && P.pdfFindMatches[P.pdfFindIndex]) {
+      const m = P.pdfFindMatches[P.pdfFindIndex];
+      P.pin.page = m.page;
+      scrollToPdfPage(m.page);
+    }
+    updatePdfToolbarControls();
+  }
+
+  function showPdfSelectionPopover(e) {
+    removePdfSelPopover();
+    if (typeof window.getSelection !== 'function') return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const text = String(sel.toString() || '').replace(/\s+/g, ' ').trim();
+    if (text.length < 3) return;
+    const anchorNode = sel.anchorNode;
+    const anchorEl = anchorNode && anchorNode.nodeType === 1 ? anchorNode : anchorNode && anchorNode.parentElement;
+    if (!anchorEl || typeof anchorEl.closest !== 'function' || !anchorEl.closest('.pdf-text-layer')) return;
+    const pageSlot = anchorEl.closest('.pdf-page-slot');
+    const pageNum = pageSlot ? parseInt(pageSlot.dataset.page, 10) || (pinnedPage() || 1) : (pinnedPage() || 1);
+    const clipped = text.slice(0, 1200);
+    const x = Math.max(12, Math.min((window.innerWidth || 1000) - 240, (e && e.clientX) || 160));
+    const y = Math.max(12, Math.min((window.innerHeight || 700) - 48, ((e && e.clientY) || 120) - 42));
+    const pop = h('div', { class: 'pdf-sel-popover', style: `left:${x}px;top:${y}px;`, role: 'toolbar', 'aria-label': 'Selection actions' },
+      h('button', {
+        type: 'button', class: 'btn btn-small btn-primary',
+        onclick: () => {
+          P.pin.quote = clipped;
+          P.pin.page = pageNum;
+          P.pdfPinOpen = true;
+          updatePaperProgress({ current_page: pageNum }, { fromPin: true });
+          renderPaperPinboard();
+          updatePdfToolbarControls();
+          removePdfSelPopover();
+        },
+      }, 'Pin quote'),
+      h('button', {
+        type: 'button', class: 'btn btn-small',
+        onclick: () => {
+          P.pin.quote = clipped;
+          P.pin.page = pageNum;
+          P.tab = 'probe';
+          setPaperSideOpen(true);
+          renderPaperPinboard();
+          renderPaperSidebar();
+          updatePdfToolbarControls();
+          const pt = $('paper-probe-text');
+          if (pt && typeof pt.focus === 'function') pt.focus();
+          removePdfSelPopover();
+        },
+      }, 'Probe'),
+      h('button', {
+        type: 'button', class: 'btn btn-small btn-ghost',
+        onclick: async () => {
+          toast(await copyText(clipped) ? 'Copied passage.' : 'Copy failed.');
+          removePdfSelPopover();
+        },
+      }, 'Copy'));
+    if (document.body) document.body.appendChild(pop);
+  }
+
+  function handlePaperKeydown(e) {
+    if (S.layout !== 'papers' || !P.paper) return;
+    if (e.key === 'Escape') {
+      removePdfSelPopover();
+      if (P.pdfFindOpen) { P.pdfFindOpen = false; P.pdfFindQuery = ''; renderPaperFindBar(); for (const p of P.pdfRenderedPages) applyFindHighlightsOnPage(p); updatePdfToolbarControls(); return; }
+      if (P.pdfOutlineOpen) { P.pdfOutlineOpen = false; renderPdfOutlineDrawer(); return; }
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+      if (P.pdfCached && supportsCanvasPdf() && P.pdfViewMode !== 'native' && !P.pdfCanvasError) {
+        e.preventDefault();
+        P.pdfFindOpen = true;
+        renderPaperFindBar();
+        const fi = $('paper-pdf-find-input');
+        if (fi && typeof fi.focus === 'function') fi.focus();
+      }
+      return;
+    }
+    const tgt = e.target;
+    const tag = tgt && tgt.tagName ? tgt.tagName.toLowerCase() : '';
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (tgt && tgt.isContentEditable)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === '\\') { e.preventDefault(); setPaperSideOpen(!P.pdfSideOpen); return; }
+    if (!P.pdfCached || P.pdfViewMode === 'native' || P.pdfCanvasError || !P.pdfDoc) return;
+    if (e.key === 'j') { e.preventDefault(); const n = Math.min(P.pdfNumPages || 1, (pinnedPage() || 1) + 1); P.pin.page = n; scrollToPdfPage(n); updatePaperProgress({ current_page: n }, { fromPin: true }); }
+    else if (e.key === 'k') { e.preventDefault(); const n = Math.max(1, (pinnedPage() || 1) - 1); P.pin.page = n; scrollToPdfPage(n); updatePaperProgress({ current_page: n }, { fromPin: true }); }
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); stepPdfZoom(1); }
+    else if (e.key === '-') { e.preventDefault(); stepPdfZoom(-1); }
+    else if (e.key === '0') { e.preventDefault(); setPdfZoomMode('fit-width'); }
+  }
+
+  function renderPaperFindBar() {
+    const bar = $('paper-pdf-find-bar');
+    if (!bar) return;
+    bar.hidden = !P.pdfFindOpen;
+    if (!P.pdfFindOpen) return;
+    const inp = h('input', {
+      type: 'search', id: 'paper-pdf-find-input', placeholder: 'Find in paper…', 'aria-label': 'Find text in PDF',
+      value: P.pdfFindQuery || '',
+      oninput: (e) => { P.pdfFindQuery = ''; runPdfFind(e.target.value); },
+      onkeydown: (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); runPdfFind(inp.value, { jumpDir: e.shiftKey ? -1 : 1 }); }
+        if (e.key === 'Escape') { P.pdfFindOpen = false; P.pdfFindQuery = ''; renderPaperFindBar(); for (const p of P.pdfRenderedPages) applyFindHighlightsOnPage(p); updatePdfToolbarControls(); }
+      },
+    });
+    add(clear(bar),
+      inp,
+      h('span', { class: 'muted small kbd-time', id: 'paper-pdf-find-count' },
+        P.pdfFindQuery ? (P.pdfFindMatches.length ? `${P.pdfFindIndex + 1} / ${P.pdfFindMatches.length}` : '0 / 0') : ''),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Previous match', onclick: () => runPdfFind(inp.value, { jumpDir: -1 }) }, '↑'),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Next match', onclick: () => runPdfFind(inp.value, { jumpDir: 1 }) }, '↓'),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Close find', onclick: () => { P.pdfFindOpen = false; P.pdfFindQuery = ''; renderPaperFindBar(); for (const p of P.pdfRenderedPages) applyFindHighlightsOnPage(p); updatePdfToolbarControls(); } }, '×'));
+  }
+
+  async function mountPdfCanvasViewer(paperId, targetPage) {
+    if (!P.pdfBytes || !supportsCanvasPdf()) return;
+    const stage = $('paper-pdf-stage');
+    if (!stage) return;
+    const rGen = ++P.pdfRenderGen;
+    const pGen = P.paperGen;
+    const statusEl = $('paper-pdf-canvas-status');
+    if (statusEl) { statusEl.hidden = false; statusEl.textContent = 'Loading document…'; }
+    try {
+      const pdfjsLib = await ensurePdfJs();
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      let doc = P.pdfDocPaperId === paperId ? P.pdfDoc : null;
+      if (!doc) {
+        const docOpts = {
+          data: P.pdfBytes.slice(),
+          cMapUrl: `${PDFJS_BASE}/cmaps/`,
+          cMapPacked: true,
+          standardFontDataUrl: `${PDFJS_BASE}/standard_fonts/`,
+          isEvalSupported: false,
+        };
+        try {
+          doc = await pdfjsLib.getDocument(docOpts).promise;
+        } catch {
+          doc = await pdfjsLib.getDocument({ ...docOpts, data: P.pdfBytes.slice(), disableWorker: true }).promise;
+        }
+        if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) {
+          try { if (typeof doc.cleanup === 'function') doc.cleanup(); } catch { /* ignore */ }
+          try { if (typeof doc.destroy === 'function') doc.destroy(); } catch { /* ignore */ }
+          return;
+        }
+        P.pdfDoc = doc;
+        P.pdfDocPaperId = paperId;
+        P.pdfNumPages = doc.numPages || 1;
+        if (P.paper && P.paper.reading_progress && P.paper.reading_progress.total_pages == null) {
+          updatePaperProgress({ total_pages: doc.numPages });
+        }
+        loadPdfOutline(doc);
+      }
+
+      const firstPage = await doc.getPage(1);
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      const baseVp = firstPage.getViewport({ scale: 1 });
+      const baseDims = { width: baseVp.width, height: baseVp.height };
+      P.pdfPageDims.set(1, baseDims);
+      const scale = computePdfScale(baseDims.width, baseDims.height, stage);
+      P.pdfResolvedScale = scale;
+      const total = doc.numPages || 1;
+
+      clear(stage);
+      const slots = [];
+      for (let i = 1; i <= total; i += 1) {
+        const d = P.pdfPageDims.get(i) || baseDims;
+        slots.push(h('div', {
+          class: 'pdf-page-slot',
+          dataset: { page: String(i) },
+          style: `width:${Math.floor(d.width * scale)}px;height:${Math.floor(d.height * scale)}px;`,
+        }, h('span', { class: 'pdf-page-num-pill' }, `${i} / ${total}`)));
+      }
+      add(stage, slots);
+      P.pdfStagePaperId = paperId;
+      P.pdfStageDoc = doc;
+      P.pdfRenderedPages.clear();
+
+      if (typeof IntersectionObserver === 'function') {
+        if (P.pdfIO) { try { P.pdfIO.disconnect(); } catch { /* ignore */ } }
+        P.pdfIO = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const p = parseInt(entry.target.dataset.page, 10);
+            if (p >= 1 && !P.pdfRenderedPages.has(p) && !P.pdfRenderTasks.has(p)) renderPdfPageSlot(p);
+          }
+        }, { root: stage, rootMargin: '900px 0px' });
+        for (const s of slots) P.pdfIO.observe(s);
+      }
+      if (typeof ResizeObserver === 'function') {
+        if (P.pdfRO) { try { P.pdfRO.disconnect(); } catch { /* ignore */ } }
+        P.pdfRO = new ResizeObserver(() => {
+          if (P.pdfScale !== 'fit-width' && P.pdfScale !== 'fit-page' && P.pdfScale !== 'fit') return;
+          if (P.pdfResizeTimer) window.clearTimeout(P.pdfResizeTimer);
+          P.pdfResizeTimer = window.setTimeout(() => { applyPdfZoomAndResize(); }, 120);
+        });
+        P.pdfRO.observe(stage);
+      }
+
+      stage.addEventListener('scroll', () => {
+        if (P.pdfScrollTimer) window.clearTimeout(P.pdfScrollTimer);
+        P.pdfScrollTimer = window.setTimeout(() => {
+          const vis = findMostVisiblePdfPage();
+          if (vis !== P.pin.page) {
+            P.pin.page = vis;
+            updatePdfToolbarControls();
+            if (P.pdfProgressTimer) window.clearTimeout(P.pdfProgressTimer);
+            P.pdfProgressTimer = window.setTimeout(() => { updatePaperProgress({ current_page: vis }, { fromPin: true }); }, 800);
+          }
+          renderVisiblePdfPages();
+        }, 150);
+      });
+      stage.addEventListener('mouseup', showPdfSelectionPopover);
+
+      if (statusEl) statusEl.hidden = true;
+      updatePdfToolbarControls();
+      if (targetPage > 1) scrollToPdfPage(targetPage, { behavior: 'auto' });
+      else renderVisiblePdfPages();
+    } catch {
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      P.pdfCanvasError = 'Canvas PDF renderer unavailable; using built-in viewer.';
+      renderPaperPdf();
+    }
+  }
+
+  function buildPaperPageInputs(paper) {
+    const prog = (paper && paper.reading_progress) || {};
+    const pg = pinnedPage();
+    const pageIn = h('input', {
+      type: 'number', id: 'paper-page', class: 'paper-page-in', min: '1', max: '100000', placeholder: '—',
+      'aria-label': 'Current page', value: pg !== null ? String(pg) : '', dataset: { fk: 'paper-page' },
+      onchange: (e) => {
+        const raw = e.target.value.trim();
+        if (!raw) {
+          P.pin.page = null;
+          updatePdfToolbarControls();
+          if (!($('paper-pdf-stage') && P.pdfDoc && P.pdfViewMode !== 'native' && !P.pdfCanvasError)) {
+            renderPaperPdf();
+          }
+          renderPaperPinboard();
+          renderPaperSidebar();
+          return;
+        }
+        const n = parseInt(raw, 10);
+        if (!Number.isInteger(n) || n < 1 || n > 100000) {
+          const prev = pinnedPage();
+          e.target.value = prev !== null ? String(prev) : '';
+          return;
+        }
+        P.pin.page = n;
+        e.target.value = String(n);
+        syncPdfFramePage(true);
+        updatePaperProgress({ current_page: n }, { fromPin: true });
+        if (!($('paper-pdf-stage') && P.pdfDoc && P.pdfViewMode !== 'native' && !P.pdfCanvasError)) {
+          renderPaperPdf();
+        }
+        renderPaperPinboard();
+        renderPaperSidebar();
+      },
+    });
+    const totalPagesIn = h('input', {
+      type: 'number', id: 'paper-total-pages', class: 'paper-page-in', min: '1', max: '100000', placeholder: 'total',
+      'aria-label': 'Total pages', value: prog.total_pages != null ? String(prog.total_pages) : '', dataset: { fk: 'paper-total-pages' },
+      onchange: (e) => {
+        const raw = e.target.value.trim();
+        if (!raw) { updatePaperProgress({ total_pages: null }); return; }
+        const n = parseInt(raw, 10);
+        if (!Number.isInteger(n) || n < 1 || n > 100000) {
+          const cur = P.paper && P.paper.reading_progress && P.paper.reading_progress.total_pages;
+          e.target.value = cur != null ? String(cur) : '';
+          return;
+        }
+        e.target.value = String(n);
+        updatePaperProgress({ total_pages: n });
+      },
+    });
+    return { pageIn, totalPagesIn };
   }
 
   function renderPaperPdf() {
@@ -6354,12 +7603,12 @@
     if (!slot) return;
     const paper = P.paper;
     if (!paper) { clear(slot); return; }
-    const makeUploadBtn = (id, label) => {
+    const makeUploadBtn = (id, label, cls = 'btn btn-small file-btn') => {
       const inp = h('input', {
         type: 'file', id, accept: 'application/pdf,.pdf', 'aria-label': label,
         onchange: (e) => { const f = e.target.files && e.target.files[0]; if (f) uploadPdfFile(f, paper.paper_id); },
       });
-      return h('label', { class: 'btn btn-small file-btn' }, h('span', null, label), inp);
+      return h('label', { class: cls }, h('span', null, label), inp);
     };
     const fs = P.fetchStatus;
     const warn = fs && (fs.pdf === 'failed' || fs.metadata === 'failed')
@@ -6368,42 +7617,127 @@
       : null;
 
     const pg = pinnedPage();
+    const targetPage = pg || 1;
+    const canFetch = Boolean(paper.pdf_url || paper.arxiv_id);
+    const useCanvas = P.pdfCached && supportsCanvasPdf() && Boolean(P.pdfBytes) && P.pdfViewMode !== 'native' && !P.pdfCanvasError;
+    const showModeToggle = P.pdfCached && supportsCanvasPdf() && Boolean(P.pdfBytes) && !P.pdfCanvasError;
+    const totalPages = P.pdfNumPages || (paper.reading_progress && paper.reading_progress.total_pages) || null;
+    const frameBase = nativePdfFrameBaseUrl();
+
+    // Reuse active canvas stage without tearing it down on unrelated re-renders.
+    if (useCanvas && P.pdfStagePaperId === paper.paper_id && $('paper-pdf-stage') && P.pdfDocPaperId === paper.paper_id && !P.pdfLoading && !P.pdfFetching) {
+      updatePdfToolbarControls();
+      return;
+    }
+
+    const { pageIn, totalPagesIn } = buildPaperPageInputs(paper);
+    const pdfMoreMenu = h('details', { class: 'paper-more-menu', id: 'paper-pdf-more' },
+      h('summary', { class: 'btn btn-small btn-ghost', title: 'PDF options', 'aria-label': 'PDF options' }, '⋯'),
+      h('div', { class: 'paper-more-pop' },
+        showModeToggle ? h('button', {
+          type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-mode-toggle',
+          onclick: () => { P.pdfViewMode = P.pdfViewMode === 'native' ? 'canvas' : 'native'; if (P.pdfViewMode === 'native') pausePdfCanvas(); renderPaperPdf(); },
+        }, useCanvas ? 'Switch to native viewer' : 'Switch to canvas viewer') : null,
+        P.pdfCached && P.pdfTicketUrl ? extLink(P.pdfTicketUrl, 'Open local ↗', 'btn btn-small btn-ghost') : null,
+        paper.pdf_url ? extLink(paper.pdf_url, 'Open PDF ↗', 'btn btn-small btn-ghost') : null,
+        makeUploadBtn('paper-upload-input', P.pdfCached ? 'Replace .pdf' : 'Upload local .pdf', 'btn btn-small btn-ghost file-btn'),
+        P.pdfCached ? h('button', {
+          type: 'button', class: 'btn btn-small btn-ghost btn-danger', id: 'paper-pdf-delete', dataset: { fk: 'paper-pdf-delete' },
+          onclick: () => deletePaperPdf(paper.paper_id),
+        }, 'Delete PDF') : null));
+
+    const goPage = (nextPg) => {
+      const total = P.pdfNumPages || totalPages || 9999;
+      const clamped = Math.max(1, Math.min(total, nextPg));
+      P.pin.page = clamped;
+      updatePaperProgress({ current_page: clamped }, { fromPin: true });
+      if (useCanvas) scrollToPdfPage(clamped);
+      else syncPdfFramePage(true);
+      updatePdfToolbarControls();
+      renderPaperPinboard();
+    };
+
     const head = h('div', { class: 'paper-pdf-head' },
-      h('strong', { class: 'small' }, 'PDF Viewer'),
-      P.pdfCached ? h('span', { class: 'badge', dataset: { sev: 'ok' } }, pg !== null ? `Cached · p. ${pg}` : 'Cached') : h('span', { class: 'badge', dataset: { sev: 'quiet' } }, 'No local PDF'),
+      h('div', { class: 'pdf-tool-group' },
+        (useCanvas || (paper.sections && paper.sections.length)) ? h('button', {
+          type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-outline-btn',
+          'aria-pressed': String(P.pdfOutlineOpen), title: 'Table of contents',
+          onclick: () => { P.pdfOutlineOpen = !P.pdfOutlineOpen; renderPdfOutlineDrawer(); const ob = $('paper-pdf-outline-btn'); if (ob) ob.setAttribute('aria-pressed', String(P.pdfOutlineOpen)); },
+        }, 'TOC') : null,
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-prev', 'aria-label': 'Previous page', disabled: targetPage <= 1, onclick: () => goPage((pinnedPage() || 1) - 1) }, '‹'),
+        pageIn,
+        h('span', { class: 'muted small' }, '/'),
+        totalPagesIn,
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-next', 'aria-label': 'Next page', disabled: Boolean(totalPages && targetPage >= totalPages), onclick: () => goPage((pinnedPage() || 1) + 1) }, '›')),
+      useCanvas ? [
+        h('span', { class: 'pdf-tool-sep', 'aria-hidden': 'true' }),
+        h('div', { class: 'pdf-tool-group' },
+          h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Zoom out', onclick: () => stepPdfZoom(-1) }, '−'),
+          h('span', { class: 'small muted kbd-time', id: 'paper-pdf-zoom-label' }, `${Math.round((P.pdfResolvedScale || 1) * 100)}%`),
+          h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Zoom in', onclick: () => stepPdfZoom(1) }, '+'),
+          h('button', { type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-fit-width', 'aria-pressed': String(P.pdfScale === 'fit-width' || P.pdfScale === 'fit'), onclick: () => setPdfZoomMode('fit-width') }, 'Fit W'),
+          h('button', { type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-fit-page', 'aria-pressed': String(P.pdfScale === 'fit-page'), onclick: () => setPdfZoomMode('fit-page') }, 'Fit P')),
+      ] : null,
       h('span', { class: 'spacer' }),
-      paper.pdf_url ? extLink(paper.pdf_url, 'Open PDF ↗', 'small') : null,
-      makeUploadBtn('paper-upload-input', P.pdfCached ? 'Replace .pdf' : 'Upload local .pdf'),
-      P.pdfCached ? h('button', {
-        type: 'button', class: 'btn btn-small btn-ghost btn-danger', id: 'paper-pdf-delete', dataset: { fk: 'paper-pdf-delete' },
-        onclick: () => deletePaperPdf(paper.paper_id),
-      }, 'Delete PDF') : null);
+      useCanvas ? h('button', {
+        type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-find-btn', title: 'Find in paper (Cmd/Ctrl+F)',
+        'aria-pressed': String(P.pdfFindOpen),
+        onclick: () => {
+          P.pdfFindOpen = !P.pdfFindOpen;
+          renderPaperFindBar();
+          const fb = $('paper-pdf-find-btn');
+          if (fb) fb.setAttribute('aria-pressed', String(P.pdfFindOpen));
+          if (P.pdfFindOpen) { const fi = $('paper-pdf-find-input'); if (fi && typeof fi.focus === 'function') fi.focus(); }
+        },
+      }, 'Find') : null,
+      !P.pdfCached && canFetch ? h('button', {
+        type: 'button', class: 'btn btn-small btn-primary', id: 'paper-pdf-fetch', disabled: P.pdfFetching,
+        dataset: { fk: 'paper-pdf-fetch' },
+        onclick: () => fetchPaperPdf(paper.paper_id),
+      }, P.pdfFetching ? 'Fetching…' : 'Fetch PDF') : null,
+      pdfMoreMenu);
 
     const existingFrame = $('paper-pdf-frame');
-    const targetPage = pg || 1;
-    const wantedSrc = P.pdfBlobUrl ? `${P.pdfBlobUrl}#page=${targetPage}` : null;
-    if (P.pdfCached && P.pdfBlobUrl && !P.pdfLoading && existingFrame && existingFrame.dataset.paperId === paper.paper_id && existingFrame.dataset.blobUrl === P.pdfBlobUrl) {
+    const wantedSrc = frameBase ? `${frameBase}#page=${targetPage}` : null;
+    if (!useCanvas && P.pdfCached && frameBase && !P.pdfLoading && !P.pdfFetching && existingFrame && existingFrame.dataset.paperId === paper.paper_id && (existingFrame.dataset.blobUrl === (P.pdfBlobUrl || frameBase))) {
       const oldHead = slot.querySelector('.paper-pdf-head');
       if (oldHead) slot.removeChild(oldHead);
       slot.prepend(head);
-      setPdfFrameSrc(existingFrame, P.pdfBlobUrl, targetPage);
+      setPdfFrameSrc(existingFrame, frameBase, targetPage);
       return;
     }
 
     clear(slot);
     add(slot, head, warn);
-    if (P.pdfLoading) {
+    if (P.pdfFetching) {
+      add(slot, h('div', { class: 'paper-pdf-empty' }, 'Fetching PDF from source…'));
+    } else if (P.pdfLoading) {
       add(slot, h('div', { class: 'paper-pdf-empty' }, 'Loading cached PDF…'));
-    } else if (P.pdfCached && P.pdfBlobUrl) {
+    } else if (useCanvas) {
+      const findBar = h('div', { class: 'pdf-find-bar', id: 'paper-pdf-find-bar', hidden: !P.pdfFindOpen });
+      const outlineDrawer = h('aside', { class: 'pdf-outline-drawer', id: 'paper-pdf-outline-drawer', hidden: !P.pdfOutlineOpen, 'aria-label': 'PDF Table of Contents' });
+      const statusEl = h('div', { class: 'pdf-canvas-status muted small', id: 'paper-pdf-canvas-status', hidden: true });
+      const stage = h('div', { class: 'pdf-canvas-stage', id: 'paper-pdf-stage' });
+      add(slot, findBar, h('div', { class: 'pdf-body' }, outlineDrawer, statusEl, stage));
+      renderPaperFindBar();
+      renderPdfOutlineDrawer();
+      mountPdfCanvasViewer(paper.paper_id, targetPage);
+    } else if (P.pdfCached && frameBase) {
       add(slot, h('iframe', {
         id: 'paper-pdf-frame', class: 'pdf-frame', title: 'PDF Viewer',
-        src: wantedSrc, dataset: { paperId: paper.paper_id, blobUrl: P.pdfBlobUrl, page: String(targetPage) },
+        src: wantedSrc, dataset: { paperId: paper.paper_id, blobUrl: P.pdfBlobUrl || frameBase, page: String(targetPage) },
       }));
     } else {
       add(slot, h('div', { class: 'paper-pdf-empty' },
-        h('p', null, P.pdfError || 'No local PDF cached yet. Upload a local .pdf file to read it right here.'),
-        makeUploadBtn('paper-upload-empty-input', 'Upload local .pdf'),
-        paper.pdf_url ? extLink(paper.pdf_url, 'Open PDF ↗') : null));
+        h('p', null, P.pdfError || (canFetch ? 'No local PDF cached yet. Fetch it automatically or upload a local .pdf file.' : 'No local PDF cached yet. Upload a local .pdf file to read it right here.')),
+        h('div', { class: 'row', style: 'justify-content:center' },
+          canFetch ? h('button', {
+            type: 'button', class: 'btn btn-small btn-primary', id: 'paper-pdf-fetch-empty', disabled: P.pdfFetching,
+            dataset: { fk: 'paper-pdf-fetch-empty' },
+            onclick: () => fetchPaperPdf(paper.paper_id),
+          }, P.pdfFetching ? 'Fetching…' : 'Fetch PDF') : null,
+          makeUploadBtn('paper-upload-empty-input', 'Upload local .pdf'),
+          paper.pdf_url ? extLink(paper.pdf_url, 'Open PDF ↗') : null)));
     }
   }
 
@@ -6853,7 +8187,7 @@
           h('div', { class: 'row' },
             h('button', {
               type: 'button', class: 'btn btn-small',
-              onclick: () => openPaperFromRef({ arxiv_id_or_url: r.arxiv_id || undefined, url: r.url || undefined, title: r.title, series_id: S.seriesId || undefined }),
+              onclick: () => openPaperFromRef({ arxiv_id_or_url: r.arxiv_id || undefined, pdf_url: r.pdf_url || undefined, url: r.url || undefined, title: r.title, series_id: S.seriesId || undefined }),
             }, 'Open in Paper Reader'))))
           : h('p', { class: 'muted small' }, 'No related papers listed yet. Add prerequisites, follow-ups, contrasts, or implementations.'));
     }
@@ -6930,50 +8264,6 @@
     }, PAPER_STATUSES.map(([v, label]) => h('option', { value: v, selected: (prog.status || 'queued') === v }, label))) : null;
     if (statusSel && paper) statusSel.value = prog.status || 'queued';
 
-    const pg = pinnedPage();
-    const pageIn = paper ? h('input', {
-      type: 'number', id: 'paper-page', class: 'paper-page-in', min: '1', max: '100000', placeholder: '—',
-      'aria-label': 'Current page', value: pg !== null ? String(pg) : '', dataset: { fk: 'paper-page' },
-      onchange: (e) => {
-        const raw = e.target.value.trim();
-        if (!raw) {
-          P.pin.page = null;
-          renderPaperPdf();
-          renderPaperPinboard();
-          renderPaperSidebar();
-          return;
-        }
-        const n = parseInt(raw, 10);
-        if (!Number.isInteger(n) || n < 1 || n > 100000) {
-          const prev = pinnedPage();
-          e.target.value = prev !== null ? String(prev) : '';
-          return;
-        }
-        P.pin.page = n;
-        e.target.value = String(n);
-        syncPdfFramePage(true);
-        updatePaperProgress({ current_page: n }, { fromPin: true });
-        renderPaperPdf();
-        renderPaperPinboard();
-        renderPaperSidebar();
-      },
-    }) : null;
-    const totalPagesIn = paper ? h('input', {
-      type: 'number', id: 'paper-total-pages', class: 'paper-page-in', min: '1', max: '100000', placeholder: 'total',
-      'aria-label': 'Total pages', value: prog.total_pages != null ? String(prog.total_pages) : '', dataset: { fk: 'paper-total-pages' },
-      onchange: (e) => {
-        const raw = e.target.value.trim();
-        if (!raw) { updatePaperProgress({ total_pages: null }); return; }
-        const n = parseInt(raw, 10);
-        if (!Number.isInteger(n) || n < 1 || n > 100000) {
-          const cur = P.paper && P.paper.reading_progress && P.paper.reading_progress.total_pages;
-          e.target.value = cur != null ? String(cur) : '';
-          return;
-        }
-        e.target.value = String(n);
-        updatePaperProgress({ total_pages: n });
-      },
-    }) : null;
     const secIn = paper ? h('input', {
       type: 'text', id: 'paper-section', class: 'paper-sec-in', placeholder: 'Section (e.g. 3.2)',
       'aria-label': 'Current section', value: P.pin.section || '', dataset: { fk: 'paper-section' },
@@ -6996,27 +8286,33 @@
       }, 'Refresh'),
       h('button', { type: 'button', class: 'btn btn-small btn-primary', id: 'paper-add-toggle', dataset: { fk: 'paper-add-toggle' }, onclick: () => { P.addOpen = !P.addOpen; renderPapers(); } }, P.addOpen ? 'Close' : '+ Open / Add Paper'),
       paper ? [
-        h('label', { class: 'muted small', for: 'paper-status' }, 'Status:'), statusSel,
-        h('label', { class: 'muted small', for: 'paper-page' }, 'Page:'), pageIn,
-        h('span', { class: 'muted small' }, '/'), totalPagesIn,
+        statusSel,
         secIn,
         h('span', { class: 'spacer' }),
         h('button', {
-          type: 'button', class: 'btn btn-small', id: 'paper-copyright-btn', dataset: { fk: 'paper-copyright-btn' },
-          onclick: async () => {
-            try {
-              const res = await api('/api/papers/copyright', { paper_id: paper.paper_id });
-              const row = res.row || res.markdown || '';
-              P.copyrightRow = row;
-              toast(await copyText(row) ? 'Copied COPYRIGHT.md row.' : 'Prepared COPYRIGHT.md row below.');
-              renderPaperBrief();
-            } catch (e) { toast(errorText(e)); }
-          },
-        }, 'Copy COPYRIGHT.md row'),
-        h('button', {
-          type: 'button', class: 'btn btn-small btn-ghost btn-danger', id: 'paper-delete-btn', dataset: { fk: 'paper-delete-btn' },
-          onclick: () => deletePaper(paper.paper_id),
-        }, 'Delete paper'),
+          type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-sidebar-toggle',
+          'aria-pressed': String(!P.pdfSideOpen), title: 'Toggle co-reading sidebar (\\)',
+          onclick: () => setPaperSideOpen(!P.pdfSideOpen),
+        }, P.pdfSideOpen ? 'Expand reader' : 'Show sidebar'),
+        h('details', { class: 'paper-more-menu', id: 'paper-more-menu' },
+          h('summary', { class: 'btn btn-small btn-ghost', title: 'More paper actions', 'aria-label': 'More paper actions' }, '⋯'),
+          h('div', { class: 'paper-more-pop' },
+            h('button', {
+              type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-copyright-btn', dataset: { fk: 'paper-copyright-btn' },
+              onclick: async () => {
+                try {
+                  const res = await api('/api/papers/copyright', { paper_id: paper.paper_id });
+                  const row = res.row || res.markdown || '';
+                  P.copyrightRow = row;
+                  toast(await copyText(row) ? 'Copied COPYRIGHT.md row.' : 'Prepared COPYRIGHT.md row below.');
+                  renderPaperBrief();
+                } catch (e) { toast(errorText(e)); }
+              },
+            }, 'Copy COPYRIGHT.md row'),
+            h('button', {
+              type: 'button', class: 'btn btn-small btn-ghost btn-danger', id: 'paper-delete-btn', dataset: { fk: 'paper-delete-btn' },
+              onclick: () => deletePaper(paper.paper_id),
+            }, 'Delete paper'))),
       ] : null);
 
     const addBar = $('paper-add-bar');
@@ -7126,7 +8422,7 @@
     const activeSec = findPaperSection(paper, P.pin.section, P.activeSectionId);
     const activeEqs = activeSec && Array.isArray(activeSec.key_equations) ? activeSec.key_equations.filter(Boolean) : [];
     const authorsText = Array.isArray(paper.authors) ? paper.authors.slice(0, 6).join(', ') + (paper.authors.length > 6 ? ' et al.' : '') : '';
-    add(clear(slot), disclosure(`pbrief:${paper.paper_id}`, true, 'paper-brief',
+    add(clear(slot), disclosure(`pbrief:${paper.paper_id}`, false, 'paper-brief',
       `Paper Brief & Readiness · ${clipText(paper.title || paper.paper_id, 64)}`,
       h('h1', { class: 'paper-brief-title', id: 'paper-title' }, paper.title || paper.paper_id),
       h('div', { class: 'muted small' }, [authorsText, paper.year, paper.venue, paper.arxiv_id ? `arXiv:${paper.arxiv_id}` : ''].filter(Boolean).join(' · '),
@@ -7151,13 +8447,16 @@
         sections.slice(0, 24).map((s) => {
           const isDoneSec = completedSet.has(s.section_id);
           const isActiveSec = Boolean(activeSec && activeSec.section_id === s.section_id);
+          if (isActiveSec) P.visitedSections.add(s.section_id);
+          const isVisitedSec = isDoneSec || isActiveSec || P.visitedSections.has(s.section_id);
           return h('span', { class: 'sec-chip-wrap' },
             h('button', {
               type: 'button', class: 'chip-btn', 'aria-pressed': String(isActiveSec),
-              dataset: { sectionId: s.section_id, fk: `psec-${s.section_id}` },
+              dataset: { sectionId: s.section_id, fk: `psec-${s.section_id}`, visited: String(isVisitedSec), done: String(isDoneSec) },
               onclick: () => {
                 P.pin.section = s.title || s.section_id;
                 P.activeSectionId = s.section_id;
+                P.visitedSections.add(s.section_id);
                 const si = $('paper-section');
                 if (si) si.value = P.pin.section;
                 if (Number.isInteger(s.page) && s.page >= 1) {
@@ -7166,7 +8465,7 @@
                   if (pi) pi.value = String(s.page);
                   syncPdfFramePage(true);
                   updatePaperProgress({ current_page: s.page }, { fromPin: true });
-                  renderPaperPdf();
+                  if (!($('paper-pdf-stage') && P.pdfDoc && P.pdfViewMode !== 'native' && !P.pdfCanvasError)) renderPaperPdf();
                 }
                 renderPaperBrief();
                 renderPaperPinboard();
@@ -7176,15 +8475,16 @@
             h('button', {
               type: 'button', class: 'sec-done-btn', 'aria-pressed': String(isDoneSec),
               'aria-label': `${isDoneSec ? 'Unmark' : 'Mark'} section ${s.title} as read`,
-              title: isDoneSec ? 'Marked read (click to undo)' : 'Mark section read',
-              dataset: { fk: `psec-done-${s.section_id}`, sectionDone: s.section_id },
+              title: isDoneSec ? 'Marked read (click to undo)' : (isVisitedSec ? 'Visited · click to mark read' : 'Mark section read'),
+              dataset: { fk: `psec-done-${s.section_id}`, sectionDone: s.section_id, visited: String(isVisitedSec) },
               onclick: () => {
                 const next = new Set(completedSet);
                 if (next.has(s.section_id)) next.delete(s.section_id);
                 else next.add(s.section_id);
+                P.visitedSections.add(s.section_id);
                 updatePaperProgress({ completed_sections: [...next] });
               },
-            }, '✓'));
+            }, isDoneSec ? '✓' : (isVisitedSec ? '●' : '✓')));
         })) : null,
       activeSec && (activeSec.summary_md || activeEqs.length) ? h('div', { class: 'paper-active-section', id: 'paper-active-section', dataset: { sectionId: activeSec.section_id } },
         h('div', { class: 'eyebrow' }, activeSec.title && activeSec.section_id && activeSec.title.toLowerCase().includes(activeSec.section_id.toLowerCase())
@@ -7211,18 +8511,21 @@
     }
     const ta = h('textarea', {
       id: 'paper-pin-quote', rows: '2', maxlength: '1200',
-      placeholder: 'Paste a passage from the paper to anchor probes & notes…',
+      placeholder: 'Paste or select text from the PDF to anchor probes & notes…',
       'aria-label': 'Pinned quote', dataset: { fk: 'paper-pin-quote' },
       oninput: (e) => { P.pin.quote = e.target.value; },
     });
     ta.value = P.pin.quote || '';
-    add(clear(slot),
-      h('div', { class: 'row', style: 'gap:6px' },
+    const isOpen = Boolean(P.pdfPinOpen || (P.pin.quote && P.pin.quote.trim()));
+    const det = h('details', { class: 'paper-pinboard', open: isOpen },
+      h('summary', null,
         h('span', { class: 'eyebrow' }, 'Quote & Section Pinboard'),
         h('span', { class: 'chip chip-accent', id: 'paper-pin-chip' }, anchor),
         h('span', { class: 'spacer' }),
-        P.pin.quote ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: () => { P.pin.quote = ''; renderPaperPinboard(); } }, 'Clear') : null),
+        P.pin.quote ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: (e) => { e.preventDefault(); P.pin.quote = ''; P.pdfPinOpen = false; renderPaperPinboard(); } }, 'Clear') : null),
       ta);
+    det.addEventListener('toggle', () => { P.pdfPinOpen = Boolean(det.open); });
+    add(clear(slot), det);
   }
 
   // ---------------------------------------------------------------------
@@ -8640,7 +9943,160 @@
     }
     window.open(`/companion${window.location.search || ''}`, '_blank', 'noopener');
   }
+  const ACTION_CAT_MAP = {
+    lessons: new Set(['lecture_open', 'segment_visit', 'segment_done', 'segment_undone', 'lecture_completed', 'video_play', 'resource_open', 'layout_switch']),
+    checks: new Set(['quiz_submit', 'exercise_update', 'prediction_submit', 'probe_start', 'probe_answer']),
+    papers: new Set(['paper_open', 'paper_pdf_fetch', 'paper_pdf_upload', 'paper_pdf_delete', 'paper_pdf_view', 'paper_progress', 'paper_probe', 'paper_code_save', 'paper_delete']),
+    notes: new Set(['note_create', 'note_update', 'note_delete', 'question_ask', 'overlay_mutate']),
+  };
+  const ACTION_LABEL = {
+    lecture_open: 'Opened lesson', segment_visit: 'Visited section', segment_done: 'Completed', segment_undone: 'Unmarked',
+    lecture_completed: 'Lesson finished', quiz_submit: 'Check', exercise_update: 'Lab', prediction_submit: 'Prediction',
+    question_ask: 'Question', probe_start: 'Probe', probe_answer: 'Probe answer', overlay_mutate: 'Study plan',
+    paper_open: 'Paper', paper_pdf_fetch: 'PDF fetched', paper_pdf_upload: 'PDF uploaded', paper_pdf_delete: 'PDF deleted',
+    paper_pdf_view: 'PDF viewed', paper_progress: 'Paper progress', paper_probe: 'Paper probe', paper_code_save: 'Paper code',
+    paper_delete: 'Paper deleted', note_create: 'Note added', note_update: 'Note edited', note_delete: 'Note deleted',
+    resource_open: 'Resource', video_play: 'Video', layout_switch: 'View',
+  };
+  const ACTION_SEV = {
+    segment_done: 'ok', lecture_completed: 'ok', paper_pdf_fetch: 'ok', paper_pdf_upload: 'ok',
+    segment_visit: 'minor', lecture_open: 'minor', paper_open: 'minor', paper_pdf_view: 'minor',
+    quiz_submit: 'primary', exercise_update: 'primary', prediction_submit: 'primary',
+    question_ask: 'stretch', paper_probe: 'stretch',
+    note_delete: 'severe', paper_delete: 'severe', paper_pdf_delete: 'severe',
+  };
+  function formatActionTime(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      const diffS = Math.round((Date.now() - d.getTime()) / 1000);
+      if (diffS < 60) return 'just now';
+      if (diffS < 3600) return `${Math.floor(diffS / 60)}m ago`;
+      if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`;
+      return d.toISOString().slice(0, 10);
+    } catch { return ''; }
+  }
+  async function openStatsDialog() {
+    const dlg = $('stats-dialog');
+    if (!dlg) return;
+    renderStatsDialog();
+    if (!dlg.open) dlg.showModal();
+    await loadActivityStats({ limit: 100 });
+    if (dlg.open) renderStatsDialog();
+  }
+  function renderStatsDialog() {
+    const dlg = $('stats-dialog');
+    if (!dlg) return;
+    const stats = S.activity.stats || {};
+    const actions = S.activity.recentActions || [];
+    const filter = S.activity.filter || 'all';
+    const hasCourse = !noCourseMounted() && S.course && S.course.course && Array.isArray(S.course.roadmap);
+    const roadMetas = hasCourse ? S.course.roadmap.map((r) => ({ meta: r, info: lectureProgressInfo(r.lecture_id) })) : [];
+    const lecDone = roadMetas.filter((x) => x.info.state === 'completed').length;
+    const lecVisited = roadMetas.filter((x) => x.info.state === 'visited').length;
+    const secDone = roadMetas.reduce((n, x) => n + x.info.done, 0);
+    const secVisitedOnly = roadMetas.reduce((n, x) => n + Math.max(0, x.info.visited - x.info.done), 0);
+    const totalTimeS = Math.max(stats.total_time_s || 0, roadMetas.reduce((n, x) => n + x.info.time_spent_s, 0));
+    const todayTimeS = stats.today_time_s || 0;
+    const totalActions = stats.actions_count || actions.length;
+    const papersOpened = stats.papers_opened || 0;
+
+    const kpi = h('div', { class: 'stats-grid' },
+      h('div', { class: 'stats-card' }, h('b', null, formatDuration(totalTimeS)), h('span', null, 'Total time spent')),
+      h('div', { class: 'stats-card' }, h('b', null, formatDuration(todayTimeS)), h('span', null, 'Spent today')),
+      h('div', { class: 'stats-card', dataset: { tone: 'done' } }, h('b', null, String(lecDone)), h('span', null, hasCourse ? `Lessons done / ${roadMetas.length}` : 'Lessons done')),
+      h('div', { class: 'stats-card', dataset: { tone: 'visited' } }, h('b', null, String(lecVisited)), h('span', null, 'Lessons visited')),
+      h('div', { class: 'stats-card', dataset: { tone: 'done' } }, h('b', null, String(secDone)), h('span', null, 'Sections done')),
+      h('div', { class: 'stats-card', dataset: { tone: 'visited' } }, h('b', null, String(secVisitedOnly)), h('span', null, 'Sections visited')),
+      h('div', { class: 'stats-card' }, h('b', null, String(totalActions)), h('span', null, 'Tracked actions')),
+      h('div', { class: 'stats-card' }, h('b', null, String(papersOpened)), h('span', null, 'Papers opened')));
+
+    const body = h('div', { class: 'dlg-body', style: 'display:grid;gap:14px' }, kpi);
+
+    if (hasCourse && S.lecture && steps().length) {
+      const allSegs = steps();
+      const dCount = allSegs.filter((s) => isDone(s.segment_id)).length;
+      const vOnlyCount = allSegs.filter((s) => !isDone(s.segment_id) && isVisited(s.segment_id)).length;
+      const dPct = (dCount / allSegs.length) * 100;
+      const vPct = (vOnlyCount / allSegs.length) * 100;
+      add(body, h('section', { style: 'display:grid;gap:8px' },
+        h('div', { class: 'row' },
+          h('h3', { style: 'font-size:13px;font-weight:600' }, `Current lesson · ${S.lectureId}`),
+          h('span', { class: 'muted small' }, `${dCount} done · ${vOnlyCount} visited · ${allSegs.length} total`),
+          h('span', { class: 'spacer' }),
+          h('span', { class: 'small kbd-time muted' }, formatDuration(S.lecture.time_spent_s || 0))),
+        h('div', { class: 'progress-bar-track', 'aria-hidden': 'true' },
+          dPct > 0 ? h('div', { class: 'progress-bar-fill-done', style: `width:${dPct.toFixed(1)}%` }) : null,
+          vPct > 0 ? h('div', { class: 'progress-bar-fill-visited', style: `width:${vPct.toFixed(1)}%` }) : null),
+        h('div', { class: 'stats-sec-list' }, allSegs.map((seg, i) => {
+          const st = segmentStatus(seg.segment_id);
+          const tS = S.lecture.segment_time_s ? (S.lecture.segment_time_s[seg.segment_id] || 0) : 0;
+          return h('button', {
+            type: 'button', class: 'stats-sec-row', dataset: { status: st },
+            onclick: () => { dlg.close(); setLayout('lecture'); goStep(seg.segment_id); },
+          },
+          st === 'done' ? icon('check', 'ol-check') : st === 'visited' ? h('span', { class: 'ol-visited', 'aria-hidden': 'true' }) : h('span', { class: 'muted small mono' }, '·'),
+          h('span', null, `${i + 1}. ${stepDisplayTitle(seg)}`),
+          tS >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(tS)) : h('span', { class: 'muted small' }, '—'),
+          st === 'done'
+            ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, 'Done')
+            : st === 'visited'
+              ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, 'Visited')
+              : h('span', { class: 'badge', dataset: { sev: 'quiet' } }, 'New'));
+        }))));
+    }
+
+    if (hasCourse && roadMetas.length) {
+      add(body, h('section', { style: 'display:grid;gap:6px' },
+        h('h3', { style: 'font-size:13px;font-weight:600' }, 'All lessons'),
+        h('div', { class: 'stats-sec-list' }, roadMetas.map(({ meta, info }) => h('button', {
+          type: 'button', class: 'stats-sec-row', dataset: { progress: info.state },
+          onclick: () => { dlg.close(); studyLecture(meta.lecture_id); },
+        },
+        info.state === 'completed' ? icon('check', 'ol-check') : info.state === 'visited' ? h('span', { class: 'ol-visited', 'aria-hidden': 'true' }) : h('span', { class: 'muted small mono' }, '·'),
+        h('span', null, `${meta.lecture_id} · ${lectureName(meta)}`),
+        info.time_spent_s >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(info.time_spent_s)) : h('span', { class: 'muted small' }, '—'),
+        info.state === 'completed'
+          ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, 'Done')
+          : info.state === 'visited'
+            ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, info.total ? `${info.done}/${info.total}` : 'Visited')
+            : h('span', { class: 'badge', dataset: { sev: 'quiet' } }, 'Unvisited'))))));
+    }
+
+    const catSet = filter === 'all' ? null : ACTION_CAT_MAP[filter];
+    const shownActions = actions.filter((a) => !catSet || catSet.has(a.type));
+    const filterPills = [['all', 'All'], ['lessons', 'Lessons'], ['checks', 'Checks & Labs'], ['papers', 'Papers'], ['notes', 'Notes & Tutor']].map(([id, label]) =>
+      h('button', {
+        type: 'button', class: filter === id ? 'btn btn-small btn-primary' : 'btn btn-small',
+        dataset: { fk: `stats-filter-${id}` },
+        onclick: () => { S.activity.filter = id; renderStatsDialog(); },
+      }, label));
+
+    add(body, h('section', { style: 'display:grid;gap:8px' },
+      h('div', { class: 'row' },
+        h('h3', { style: 'font-size:13px;font-weight:600' }, `Recent activity (${shownActions.length})`),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: async () => { await loadActivityStats({ limit: 100 }); renderStatsDialog(); } }, 'Refresh')),
+      h('div', { class: 'activity-filters' }, filterPills),
+      S.activity.loading && !actions.length
+        ? h('p', { class: 'muted small' }, 'Loading activity…')
+        : shownActions.length
+          ? h('div', { class: 'activity-list', id: 'stats-activity-list' }, shownActions.slice(0, 60).map((a) =>
+            h('div', { class: 'activity-row', dataset: { type: a.type } },
+              h('span', { class: 'badge', dataset: { sev: ACTION_SEV[a.type] || 'quiet' } }, ACTION_LABEL[a.type] || a.type),
+              h('span', { class: 'activity-label' }, a.label || [a.lecture_id, a.segment_id, a.paper_id].filter(Boolean).join(' · ') || a.type),
+              h('span', { class: 'activity-time', title: a.timestamp || '' }, formatActionTime(a.timestamp)))))
+          : h('p', { class: 'muted small' }, 'No tracked actions in this category yet. Visit a section, complete a check, or open a paper to start tracking.')));
+
+    add(clear(dlg), h('div', { class: 'dlg' },
+      h('div', { class: 'dlg-head' },
+        h('h2', { id: 'stats-dialog-title' }, 'Study Stats & Activity'),
+        h('button', { type: 'button', class: 'btn btn-small', onclick: () => dlg.close() }, 'Close')),
+      body));
+  }
+
   $('tutor-chat-button').addEventListener('click', () => requestSplit(tutorId() || (sc && sc.conversationId) || null));
+  if ($('stats-btn')) $('stats-btn').addEventListener('click', () => openStatsDialog());
   if ($('notes-btn')) $('notes-btn').addEventListener('click', () => openNotesDrawer());
   if ($('open-companion')) $('open-companion').addEventListener('click', openCompanion);
   if ($('settings-btn')) $('settings-btn').addEventListener('click', () => openSettings('repos'));
@@ -8728,7 +10184,8 @@
       const bootErr = $('boot-error-card');
       if (bootErr) bootErr.remove();
       if (noCourseMounted()) {
-        await Promise.all([loadGaps(), loadSettings()]);
+        await Promise.all([loadGaps(), loadSettings(), loadActivityStats({ limit: 40 })]);
+        startActivityTimer();
         S.version = S.course.version || 0;
         S.stale = false;
         S.coSeen = null;
@@ -8756,7 +10213,8 @@
           id = alt;
         }
       }
-      await Promise.all([loadGaps(), loadSettings()]);
+      await Promise.all([loadGaps(), loadSettings(), loadActivityStats({ limit: 40 })]);
+      startActivityTimer();
       if (S.layout === 'gaps' && !noCourseMounted()) {
         await Promise.all([loadFsrsDue(), loadPropositions()]);
       }
