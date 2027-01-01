@@ -2595,3 +2595,44 @@ test('19. R3 P1/P2: probe Resume/Restart, page-1 status advance, § guard, paper
   await flushUntil(() => dom2.doc.getElementById('app').dataset.state === 'ready', { label: 'boot recovered via Retry' });
   assert.equal(dom2.doc.getElementById('tab-gaps').disabled, false, 'tabs re-enabled after Retry recovery');
 });
+
+
+test('20. Progress markers (green tick done, yellow visited), time stats drawer, and Fetch PDF button', async () => {
+  const curDir = copyFixtureWithPredictionsAndProps();
+  const app = await mountApp({ curriculumDir: curDir, hostMode: true });
+  const { doc } = app;
+
+  // First step starts visited (yellow dot), not yet done.
+  await flushUntil(() => doc.querySelector('#outline .ol-step[data-seg="L01.S01"]'), { label: 'outline loaded' });
+  const s1 = doc.querySelector('#outline .ol-step[data-seg="L01.S01"]');
+  assert.equal(s1.dataset.visited, 'true');
+  assert.equal(s1.dataset.done, 'false');
+  assert.ok(s1.querySelector('.ol-visited'), 'visited step shows yellow dot');
+  assert.equal(s1.querySelector('.ol-check'), null, 'visited step does not show green tick yet');
+
+  // Marking step done switches to green tick.
+  doc.querySelector('[data-fk="step-done"]').click();
+  await flushUntil(() => doc.querySelector('#outline .ol-step[data-seg="L01.S01"]')?.dataset.done === 'true', { label: 'step marked done' });
+  assert.ok(doc.querySelector('#outline .ol-step[data-seg="L01.S01"] .ol-check'), 'done step shows green tick');
+
+  // Opening lecture switcher shows visited status on L01.
+  doc.getElementById('lecture-switch').click();
+  await flushUntil(() => doc.querySelector('.lec-row[data-lecture="L01"]'), { label: 'lecture list opened' });
+  assert.equal(doc.querySelector('.lec-row[data-lecture="L01"]').dataset.progress, 'visited');
+  doc.querySelector('#lecture-dialog .dlg-head button').click();
+
+  // Stats dialog renders KPI cards and tracked actions.
+  doc.getElementById('stats-btn').click();
+  await flushUntil(() => doc.getElementById('stats-activity-list'), { label: 'stats dialog loaded' });
+  assert.match(doc.getElementById('stats-dialog').textContent, /Total time spent/);
+  assert.match(doc.getElementById('stats-dialog').textContent, /Completed L01\.S01|Visited L01\.S01/);
+  doc.querySelector('#stats-dialog .dlg-head button').click();
+
+  // Paper Reader shows Fetch PDF button when pdf_local is false.
+  doc.getElementById('tab-papers').click();
+  await flushUntil(() => doc.getElementById('paper-open-input'), { label: 'paper form' });
+  setInput(doc.getElementById('paper-open-input'), '1706.03762', app.win);
+  doc.getElementById('paper-open-submit').click();
+  await flushUntil(() => doc.getElementById('paper-pdf-fetch'), { label: 'Fetch PDF button visible' });
+  assert.equal(doc.getElementById('paper-pdf-fetch').textContent, 'Fetch PDF');
+});

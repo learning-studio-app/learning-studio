@@ -224,7 +224,16 @@ test('M-02 & M-12: inbox drop paths and artifact reduction work course-free and 
 
 test('M-03 & M-05: sandbox config, proxy-aware DNS skip, local_path mount, and delete/remove routes', async (t) => {
   const sidecar = JSON.parse(readFileSync(join(SIDECAR, 'sidecar.json'), 'utf8'));
-  assert.deepEqual(sidecar.sandbox.allowed_http_hosts, ['export.arxiv.org', 'arxiv.org', 'raw.githubusercontent.com', 'github.com']);
+  assert.deepEqual(sidecar.sandbox.allowed_http_hosts, [
+    'export.arxiv.org',
+    'arxiv.org',
+    'openreview.net',
+    'aclanthology.org',
+    'proceedings.mlr.press',
+    'proceedings.neurips.cc',
+    'raw.githubusercontent.com',
+    'github.com',
+  ]);
   const pkg = JSON.parse(readFileSync(join(SIDECAR, 'package.json'), 'utf8'));
   assert.equal(pkg.engines.node, '>=22.21 <23 || >=24.5');
 

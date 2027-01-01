@@ -87,10 +87,12 @@ const V2_ROUTES = [
   '/api/prompts/list', '/api/prompts/get', '/api/prompts/update', '/api/prompts/revert', '/api/prompts/reset',
   '/api/notes/list', '/api/notes/create', '/api/notes/update', '/api/notes/delete', '/api/notes/export',
   '/api/papers/list', '/api/papers/get', '/api/papers/open', '/api/papers/upload', '/api/papers/pdf',
+  '/api/papers/pdf/ticket',
   '/api/papers/delete', '/api/papers/pdf/delete',
   '/api/papers/update', '/api/papers/probe',
   '/api/papers/code/list', '/api/papers/code/read', '/api/papers/code/save', '/api/papers/code/delete', '/api/papers/code/scaffold',
   '/api/papers/copyright', '/api/repo/series/remove',
+  '/api/activity/stats', '/api/activity/ping', '/api/activity/log',
 ];
 
 const SAMPLE_PDF = Buffer.concat([
@@ -200,6 +202,9 @@ test('auth, method, security headers, bare-provider 503, and route-specific body
     ['/api/notes/list', 'notes_unavailable'],
     ['/api/papers/list', 'papers_unavailable'],
     ['/api/papers/pdf', 'papers_unavailable'],
+    ['/api/activity/stats', 'activity_unavailable'],
+    ['/api/activity/ping', 'activity_unavailable'],
+    ['/api/activity/log', 'activity_unavailable'],
   ]) {
     const res = await bare.post(path, {});
     assert.equal(res.status, 503, path);
@@ -829,4 +834,68 @@ test('COPYRIGHT.md copies are byte-identical and match dynamic paper count from 
   for (const id of ['2310.01889', '1707.06347', '2210.17323', '2306.00978', '2309.00071']) {
     assert.ok(rootCopy.includes(`https://arxiv.org/abs/${id}`), `missing ${id}`);
   }
+});
+
+
+test('ticketed GET /api/papers/pdf-view and local /api/activity/{ping,log,stats} tracking', async () => {
+  const { w } = boot({ useGit: false });
+  const { base, post } = await startServer(w);
+
+  // Open paper and upload PDF.
+  const opened = await (await post('/api/papers/open', {
+    paper_id: 'ticket-paper',
+    title: 'Ticket Paper',
+    fetch_remote: false,
+  })).json();
+  assert.equal(opened.paper.paper_id, 'ticket-paper');
+  const up = await post('/api/papers/upload', {
+    paper_id: 'ticket-paper',
+    pdf_base64: SAMPLE_PDF.toString('base64'),
+    filename: 'ticket.pdf',
+  });
+  assert.equal(up.status, 200);
+
+  // Issue ticket -> GET /api/papers/pdf-view serves inline PDF without bearer header.
+  const tRes = await post('/api/papers/pdf/ticket', { paper_id: 'ticket-paper' });
+  assert.equal(tRes.status, 200);
+  const { ticket } = await tRes.json();
+  assert.match(ticket, /^[0-9a-f]{48}$/);
+
+  const viewRes = await fetch(`${base}/api/papers/pdf-view?ticket=${ticket}`);
+  assert.equal(viewRes.status, 200);
+  assert.equal(viewRes.headers.get('content-type'), 'application/pdf');
+  assert.match(viewRes.headers.get('content-disposition') || '', /^inline;/);
+  assert.deepEqual(Buffer.from(await viewRes.arrayBuffer()), SAMPLE_PDF);
+
+  // Bad ticket returns 404.
+  const badView = await fetch(`${base}/api/papers/pdf-view?ticket=${'0'.repeat(48)}`);
+  assert.equal(badView.status, 404);
+
+  // Deleting PDF revokes existing ticket immediately.
+  const delPdf = await post('/api/papers/pdf/delete', { paper_id: 'ticket-paper' });
+  assert.equal(delPdf.status, 200);
+  const revokedView = await fetch(`${base}/api/papers/pdf-view?ticket=${ticket}`);
+  assert.equal(revokedView.status, 404);
+
+  // Activity tracking: ping, log, stats, plus automatic paper action tracking.
+  const ping = await post('/api/activity/ping', { elapsed_s: 25, layout: 'papers', paper_id: 'ticket-paper' });
+  assert.equal(ping.status, 200);
+  const pingBody = await ping.json();
+  assert.equal(pingBody.total_time_s, 25);
+  assert.equal(pingBody.paper_time_s, 25);
+
+  const logged = await post('/api/activity/log', {
+    type: 'paper_pdf_view',
+    paper_id: 'ticket-paper',
+    label: 'Viewed Ticket Paper',
+  });
+  assert.equal(logged.status, 200);
+
+  const statsRes = await post('/api/activity/stats', { limit: 20 });
+  assert.equal(statsRes.status, 200);
+  const statsBody = await statsRes.json();
+  assert.equal(statsBody.stats.total_time_s, 25);
+  assert.ok(statsBody.recent_actions.some((a) => a.type === 'paper_pdf_view'));
+  assert.ok(statsBody.recent_actions.some((a) => a.type === 'paper_pdf_upload'));
+  assert.ok(statsBody.recent_actions.some((a) => a.type === 'paper_pdf_delete'));
 });

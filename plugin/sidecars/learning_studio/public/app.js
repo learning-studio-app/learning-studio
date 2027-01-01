@@ -523,6 +523,7 @@
     scroll: new Map(), timerEnd: 0, timerSeg: null, disc: new Map(),
     roadmapMode: 'evolved', flash: new Set(), focus: 'off',
     pollFailures: 0, pollTimer: null,
+    activity: { stats: null, seriesStats: null, recentActions: [], filter: 'all', lastTickMs: Date.now(), pendingS: 0, timer: null, loading: false },
   };
 
   const base = () => (S.lecture ? S.lecture.base : null);
@@ -560,6 +561,154 @@
   const stepIndex = (id = S.segmentId) => steps().findIndex((s) => s.segment_id === id);
   const neighbor = (d) => steps()[stepIndex() + d] || null;
   const isDone = (id) => Boolean(S.lecture) && (S.lecture.segments_done || []).includes(id);
+  const isVisited = (id) => Boolean(S.lecture) && ((S.lecture.segments_visited || []).includes(id) || isDone(id) || id === S.segmentId);
+  const segmentStatus = (id) => (isDone(id) ? 'done' : isVisited(id) ? 'visited' : 'unvisited');
+  function formatDuration(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s <= 0) return '0m';
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem ? `${h}h ${rem}m` : `${h}h`;
+  }
+  function markSegmentVisitedLocal(lectureId, segmentId) {
+    if (!lectureId || !segmentId) return;
+    if (S.lecture && S.lectureId === lectureId) {
+      if (!Array.isArray(S.lecture.segments_visited)) S.lecture.segments_visited = [];
+      if (!S.lecture.segments_visited.includes(segmentId)) S.lecture.segments_visited.push(segmentId);
+    }
+    const lpMap = S.course && S.course.learner_state && S.course.learner_state.lecture_progress;
+    if (lpMap && typeof lpMap === 'object') {
+      const lp = lpMap[lectureId] || (lpMap[lectureId] = { status: 'in_progress', segments_done: [], segments_visited: [], exercises: {}, quizzes: {}, overlay_added_min: 0 });
+      if (lp.status === 'not_started') lp.status = 'in_progress';
+      if (!Array.isArray(lp.segments_visited)) lp.segments_visited = [];
+      if (!lp.segments_visited.includes(segmentId)) lp.segments_visited.push(segmentId);
+    }
+  }
+  function lectureProgressInfo(lectureId) {
+    const meta = lectureMeta(lectureId);
+    const rp = (meta && meta.progress) || null;
+    const lp = S.course && S.course.learner_state && S.course.learner_state.lecture_progress ? S.course.learner_state.lecture_progress[lectureId] : null;
+    const actLec = S.activity && S.activity.seriesStats && S.activity.seriesStats.lectures ? S.activity.seriesStats.lectures[lectureId] : null;
+    const doneSet = new Set(Array.isArray(lp && lp.segments_done) ? lp.segments_done : []);
+    const visitedSet = new Set([
+      ...(Array.isArray(lp && lp.segments_visited) ? lp.segments_visited : []),
+      ...(Array.isArray(actLec && actLec.visits) ? actLec.visits : []),
+      ...doneSet,
+    ]);
+    const isOpen = S.lecture && S.lectureId === lectureId;
+    if (isOpen) {
+      for (const sid of (S.lecture.segments_done || [])) doneSet.add(sid);
+      for (const sid of (S.lecture.segments_visited || [])) visitedSet.add(sid);
+      if (S.segmentId) visitedSet.add(S.segmentId);
+    }
+    const segTotal = (rp && rp.segments_total) || (isOpen ? steps().length : 0);
+    const doneCount = Math.max(doneSet.size, (rp && rp.segments_done) || 0);
+    const visitedCount = Math.max(visitedSet.size, (rp && rp.segments_visited) || 0, doneCount);
+    const timeS = Math.max(
+      (rp && rp.time_spent_s) || 0,
+      (actLec && actLec.time_s) || 0,
+      isOpen ? (S.lecture.time_spent_s || 0) : 0,
+    );
+    const rawStatus = (lp && lp.status) || (rp && rp.status) || 'not_started';
+    const state = rawStatus === 'completed' || (segTotal > 0 && doneCount >= segTotal)
+      ? 'completed'
+      : (rawStatus === 'in_progress' || visitedCount > 0 || doneCount > 0 || timeS > 0 ? 'visited' : 'not_started');
+    return { state, done: doneCount, visited: visitedCount, total: segTotal, time_spent_s: timeS };
+  }
+  function updateStatsBadge() {
+    const label = $('stats-btn-label');
+    if (!label) return;
+    const stats = S.activity && S.activity.stats;
+    const total = stats ? (stats.today_time_s || stats.total_time_s || 0) : 0;
+    label.textContent = total >= 60 ? `Stats · ${formatDuration(total)}` : 'Stats';
+  }
+  function logClientAction(type, fields = {}) {
+    if (VIEW === 'companion') return;
+    api('/api/activity/log', omitEmpty({
+      type,
+      series_id: fields.series_id !== undefined ? fields.series_id : (S.seriesId || undefined),
+      lecture_id: fields.lecture_id,
+      segment_id: fields.segment_id,
+      paper_id: fields.paper_id,
+      label: fields.label,
+      meta: fields.meta,
+    })).catch(() => {});
+  }
+  async function flushStudyTime({ force = false } = {}) {
+    if (VIEW === 'companion') return;
+    const now = Date.now();
+    const rawElapsed = Math.floor((now - (S.activity.lastTickMs || now)) / 1000);
+    S.activity.lastTickMs = now;
+    if (document.visibilityState === 'hidden' && !force) return;
+    const elapsed = Math.min(60, Math.max(0, rawElapsed + S.activity.pendingS));
+    if (elapsed < (force ? 2 : 10)) {
+      S.activity.pendingS = elapsed;
+      return;
+    }
+    S.activity.pendingS = 0;
+    const payload = omitEmpty({
+      elapsed_s: elapsed,
+      layout: S.layout,
+      series_id: S.seriesId || undefined,
+      lecture_id: S.layout === 'lecture' ? (S.lectureId || undefined) : undefined,
+      segment_id: S.layout === 'lecture' ? (S.segmentId || undefined) : undefined,
+      paper_id: S.layout === 'papers' ? (P.activeId || undefined) : undefined,
+    });
+    if (S.activity.stats) {
+      S.activity.stats.total_time_s = (S.activity.stats.total_time_s || 0) + elapsed;
+      S.activity.stats.today_time_s = (S.activity.stats.today_time_s || 0) + elapsed;
+      updateStatsBadge();
+    }
+    if (S.layout === 'lecture' && S.lecture && S.lectureId) {
+      S.lecture.time_spent_s = (S.lecture.time_spent_s || 0) + elapsed;
+      if (S.segmentId) {
+        if (!S.lecture.segment_time_s || typeof S.lecture.segment_time_s !== 'object') S.lecture.segment_time_s = {};
+        S.lecture.segment_time_s[S.segmentId] = (S.lecture.segment_time_s[S.segmentId] || 0) + elapsed;
+      }
+      const olTime = $('ol-time-spent');
+      if (olTime) olTime.textContent = ` · ${formatDuration(S.lecture.time_spent_s)} spent`;
+    }
+    try {
+      const res = await api('/api/activity/ping', payload);
+      if (res && res.ok) {
+        if (!S.activity.stats) S.activity.stats = {};
+        S.activity.stats.total_time_s = res.total_time_s;
+        S.activity.stats.today_time_s = res.today_time_s;
+        updateStatsBadge();
+      }
+    } catch { /* non-fatal */ }
+  }
+  async function loadActivityStats({ limit = 100 } = {}) {
+    S.activity.loading = true;
+    try {
+      const res = await api('/api/activity/stats', omitEmpty({
+        series_id: S.seriesId || undefined,
+        limit,
+      }));
+      if (res && res.ok) {
+        S.activity.stats = res.stats || null;
+        S.activity.seriesStats = res.series_stats || null;
+        S.activity.recentActions = Array.isArray(res.recent_actions) ? res.recent_actions : [];
+        updateStatsBadge();
+      }
+    } catch { /* ignore */ } finally {
+      S.activity.loading = false;
+    }
+  }
+  function startActivityTimer() {
+    if (VIEW === 'companion' || S.activity.timer) return;
+    S.activity.lastTickMs = Date.now();
+    S.activity.timer = window.setInterval(() => { flushStudyTime(); }, 15000);
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushStudyTime({ force: true });
+        else S.activity.lastTickMs = Date.now();
+      });
+    }
+  }
   const sumMin = (ops) => ops.reduce((n, o) => n + (o.est_min || 0), 0);
   const clipText = (t, n) => { const s = String(t || ''); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
   const objectiveOf = (seg) => (seg && base() && seg.objective_ids && seg.objective_ids.length
@@ -671,6 +820,7 @@
       S.segmentId = cur && cur.lecture_id === id && segmentById(cur.segment_id) ? cur.segment_id
         : (l.base.segments[0] ? l.base.segments[0].segment_id : null);
     }
+    if (S.segmentId) markSegmentVisitedLocal(id, S.segmentId);
     pruneQuizCache();
   }
   // The three loaders never touch S.version: only a complete, rendered snapshot does.
@@ -972,6 +1122,7 @@
       syncOutlineToggle();
     }
     const was = S.layout;
+    if (was !== layout) flushStudyTime({ force: true });
     S.layout = layout;
     $('app').dataset.layout = layout;
     updateSkipLink();
@@ -1330,7 +1481,9 @@
     if (NARROW.matches) toggleOutline(false, { restoreFocus: false });
     if (id === S.segmentId && !S.detour) return;
     saveScroll();
+    flushStudyTime({ force: true });
     S.segmentId = id;
+    markSegmentVisitedLocal(S.lectureId, id);
     S.detour = null; S.resume = null; S.timerEnd = 0; S.timerSeg = null;
     renderStep();
     setScroll(S.scroll.get(id) || 0);
@@ -1556,29 +1709,41 @@
     const top = old ? old.scrollTop : 0;
     const all = steps();
     const done = all.filter((s) => isDone(s.segment_id)).length;
+    const visitedOnly = all.filter((s) => !isDone(s.segment_id) && isVisited(s.segment_id)).length;
     const mins = all.reduce((n, s) => n + (s.duration_min || 0), 0);
+    const lecTimeS = S.lecture.time_spent_s || 0;
     const scroll = h('div', { class: 'ol-scroll' });
     for (const g of outlineGroups()) {
       const obj = b.objectives.find((o) => o.objective_id === g.key) || null;
       const title = obj ? goalLabel(obj) : g.key === 'wrap' ? 'Wrap up' : 'Start here';
       const gDone = g.items.filter(({ seg }) => isDone(seg.segment_id)).length;
+      const gVisited = g.items.filter(({ seg }) => isVisited(seg.segment_id)).length;
+      const gAllDone = g.items.length > 0 && gDone === g.items.length;
       const gMin = g.items.reduce((n, { seg }) => n + (seg.duration_min || 0), 0);
-      add(scroll, h('div', { class: 'ol-group' },
-        h('div', { class: 'ol-goal', title: obj ? plain(obj.text) : null }, h('span', null, title),
-          h('span', { class: 'ol-goal-meta' }, `${gDone}/${g.items.length} · ${gMin} min`)),
+      add(scroll, h('div', { class: 'ol-group', dataset: { status: gAllDone ? 'done' : gVisited > 0 ? 'visited' : 'unvisited' } },
+        h('div', { class: 'ol-goal', title: obj ? plain(obj.text) : null },
+          h('span', null, title),
+          h('span', { class: 'ol-goal-status' },
+            gAllDone ? icon('check', 'ol-check') : (gVisited > 0 ? h('span', { class: 'ol-visited', title: 'Section visited', 'aria-hidden': 'true' }) : null),
+            h('span', { class: 'ol-goal-meta' }, `${gDone}/${g.items.length} · ${gMin} min`))),
         h('ol', { class: 'ol-list' }, g.items.map(({ seg, i }) => {
           const cur = seg.segment_id === S.segmentId;
           const isDoneNow = isDone(seg.segment_id);
+          const isVisitedNow = isVisited(seg.segment_id);
+          const st = isDoneNow ? 'done' : isVisitedNow ? 'visited' : 'unvisited';
           const locked = isPredictionGated(seg);
           const label = stepDisplayTitle(seg);
           const li = h('li', null, h('button', {
-            type: 'button', class: 'ol-step', 'aria-current': cur ? 'step' : null, dataset: { seg: seg.segment_id, done: String(isDoneNow), locked: String(locked) },
-            'aria-label': `Step ${i + 1}, ${KIND_LABEL[seg.kind] || seg.kind}: ${label}. ${seg.duration_min} minutes${isDoneNow ? ', done' : ''}.`,
+            type: 'button', class: 'ol-step', 'aria-current': cur ? 'step' : null,
+            dataset: { seg: seg.segment_id, done: String(isDoneNow), visited: String(isVisitedNow), status: st, locked: String(locked) },
+            'aria-label': `Step ${i + 1}, ${KIND_LABEL[seg.kind] || seg.kind}: ${label}. ${seg.duration_min} minutes${isDoneNow ? ', done' : isVisitedNow ? ', visited' : ''}.`,
             onclick: () => goStep(seg.segment_id),
           },
           h('span', { class: 'ol-num' }, String(i + 1)), icon(seg.kind),
           h('span', { class: 'ol-title' }, label),
-          h('span', { class: 'ol-dur' }, isDoneNow ? icon('check', 'ol-check') : null, `${seg.duration_min} min`)));
+          h('span', { class: 'ol-dur' },
+            isDoneNow ? icon('check', 'ol-check') : (isVisitedNow ? h('span', { class: 'ol-visited', title: 'Visited', 'aria-hidden': 'true' }) : null),
+            `${seg.duration_min} min`)));
           const ops = reviewsFor(i);
           const active = ops.filter((o) => o.status === 'active');
           if (active.length) {
@@ -1595,7 +1760,8 @@
     add(clear(root),
       h('div', { class: 'ol-head' }, h('h2', null, 'Outline'), h('span', { class: 'spacer' }),
         h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Close outline', onclick: () => toggleOutline(false) }, icon('close', ''))),
-      h('p', { class: 'ol-sum' }, all.length ? `${done}/${all.length} steps done · ${mins} min` : 'Planned lecture',
+      h('p', { class: 'ol-sum' }, all.length ? `${done}/${all.length} done${visitedOnly ? ` · ${visitedOnly} visited` : ''} · ${mins} min` : 'Planned lecture',
+        lecTimeS >= 1 ? h('span', { id: 'ol-time-spent' }, ` · ${formatDuration(lecTimeS)} spent`) : h('span', { id: 'ol-time-spent' }),
         S.lecture.added_min ? h('span', { class: 'ol-extra' }, ` · +${S.lecture.added_min} min optional review`) : null),
       scroll,
       h('div', { class: 'ol-foot' },
@@ -1640,6 +1806,29 @@
       const path = u.pathname.toLowerCase();
       return path.endsWith('.pdf') || (u.hostname.toLowerCase() === 'openreview.net' && path === '/pdf');
     } catch { return false; }
+  }
+  function derivePdfUrl(val) {
+    const s = String(val || '').trim();
+    if (!s) return null;
+    try {
+      const u = new URL(s);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      const host = u.hostname.toLowerCase();
+      const path = u.pathname;
+      if (host === 'openreview.net') {
+        const id = u.searchParams.get('id');
+        if (id && (path === '/forum' || path === '/pdf')) {
+          return `https://openreview.net/pdf?id=${encodeURIComponent(id)}`;
+        }
+      }
+      if (host === 'aclanthology.org' && /^\/[A-Za-z0-9._-]+\/?$/.test(path)) {
+        const slug = path.replace(/^\/+|\/+$/g, '');
+        if (slug && !slug.toLowerCase().endsWith('.pdf')) {
+          return `https://aclanthology.org/${slug}.pdf`;
+        }
+      }
+      return null;
+    } catch { return null; }
   }
   function isPaperUrl(val) {
     const s = String(val || '').trim();
@@ -1700,6 +1889,7 @@
         dataset: { act: 'read-paper', resource: r.resource_id || '' },
         onclick: () => openPaperFromRef({
           arxiv_id_or_url: r.arxiv_id || undefined,
+          pdf_url: r.pdf_url || undefined,
           url: r.url || undefined,
           title: r.title || undefined,
           series_id: S.seriesId || undefined,
@@ -2096,6 +2286,7 @@
           const text = (S.predDraft.get(k) || '').trim();
           if (!text) return;
           savePredictionRecord(seg, { text, confidence: S.predConf.get(k) || null, committed: true, skipped: false, at: new Date().toISOString() });
+          logClientAction('prediction_submit', { lecture_id: S.lectureId, segment_id: seg.segment_id, label: `Predicted on ${seg.segment_id}` });
           refreshStep();
           renderOutline();
         },
@@ -2173,6 +2364,7 @@
             type: 'button', class: 'btn btn-small btn-primary', id: 'stage-read-paper', dataset: { act: 'read-paper', fk: 'stage-read-paper' },
             onclick: () => openPaperFromRef({
               arxiv_id_or_url: (r && r.arxiv_id) || seg.content.arxiv_id || undefined,
+              pdf_url: (r && r.pdf_url) || seg.content.pdf_url || undefined,
               url: (r && r.url) || seg.content.url || undefined,
               title: (r && r.title) || seg.title,
               series_id: S.seriesId || undefined,
@@ -2289,7 +2481,15 @@
     if (!seg) return;
     const obj = objectiveOf(seg);
     const done = isDone(seg.segment_id);
+    const visited = isVisited(seg.segment_id);
+    const segTimeS = S.lecture && S.lecture.segment_time_s ? (S.lecture.segment_time_s[seg.segment_id] || 0) : 0;
     add(root, h('span', { class: 'kind-tag' }, icon(seg.kind), KIND_LABEL[seg.kind] || seg.kind),
+      done
+        ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, icon('check', ''), 'Done')
+        : visited
+          ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), 'Visited')
+          : null,
+      segTimeS >= 1 ? h('span', { class: 'chip chip-quiet kbd-time', title: 'Time spent on this section' }, formatDuration(segTimeS)) : null,
       obj ? h('span', { class: 'muted step-goal', title: plain(obj.text) }, `Goal: ${goalLabel(obj)}`) : null,
       h('span', { class: 'spacer' }),
       h('button', {
@@ -2627,8 +2827,15 @@
     const dlg = $('materials-dialog');
     const b = base();
     if (!b) return;
-    const row = (seg) => h('button', { type: 'button', class: 'mat-row', 'aria-current': seg.segment_id === S.segmentId ? 'step' : null, onclick: () => { dlg.close(); goStep(seg.segment_id); } },
-      h('span', { class: 'mono muted' }, String(stepIndex(seg.segment_id) + 1)), h('span', null, stepDisplayTitle(seg)), h('span', { class: 'muted small' }, `${seg.duration_min} min`));
+    const row = (seg) => {
+      const st = segmentStatus(seg.segment_id);
+      return h('button', { type: 'button', class: 'mat-row', 'aria-current': seg.segment_id === S.segmentId ? 'step' : null, dataset: { status: st }, onclick: () => { dlg.close(); goStep(seg.segment_id); } },
+        h('span', { class: 'mono muted' }, String(stepIndex(seg.segment_id) + 1)),
+        h('span', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' },
+          st === 'done' ? icon('check', 'ol-check') : st === 'visited' ? h('span', { class: 'ol-visited', title: 'Visited', 'aria-hidden': 'true' }) : null,
+          h('span', null, stepDisplayTitle(seg))),
+        h('span', { class: 'muted small' }, `${seg.duration_min} min`));
+    };
     const body = h('div', { class: 'dlg-body' });
     add(body, inline(b.summary || '', h('p', { class: 'muted' })));
     for (const [label, kinds] of [['Videos, animations and diagrams', ['video', 'manim', 'diagram']], ['Readings', ['reading']], ['Papers', ['paper']], ['Exercises', ['exercise']], ['Checks', ['quiz']], ['Pause and recap', ['break', 'recap']]]) {
@@ -2649,7 +2856,7 @@
           isPaperResource(r) ? h('button', {
             type: 'button', class: 'btn btn-small btn-ghost',
             onclick: () => openPaperFromRef({
-              arxiv_id_or_url: r.arxiv_id || undefined, url: r.url || undefined, title: r.title,
+              arxiv_id_or_url: r.arxiv_id || undefined, pdf_url: r.pdf_url || undefined, url: r.url || undefined, title: r.title,
               series_id: S.seriesId || undefined, lecture_id: S.lectureId || undefined, resource_id: r.resource_id || undefined,
             }),
           }, 'Read in Paper Reader') : null),
@@ -3262,7 +3469,26 @@
     const gapsOpen = openGaps();
 
     // --- FSRS Spaced-Repetition Deck & Diagnostic Probe -----------------------
-    add(inner, h('h1', { id: 'gaps-title' }, 'Gaps & Roadmap'), renderFsrsSection(), renderProbeSection());
+    const roadMetas = S.course.roadmap.map((r) => lectureProgressInfo(r.lecture_id));
+    const lecDoneTotal = roadMetas.filter((m) => m.state === 'completed').length;
+    const lecVisitedTotal = roadMetas.filter((m) => m.state === 'visited').length;
+    const secDoneTotal = roadMetas.reduce((n, m) => n + m.done, 0);
+    const secVisitedTotal = roadMetas.reduce((n, m) => n + Math.max(0, m.visited - m.done), 0);
+    const timeTotalS = Math.max(
+      (S.activity.stats && S.activity.stats.total_time_s) || 0,
+      roadMetas.reduce((n, m) => n + m.time_spent_s, 0),
+    );
+    const actionsTotal = (S.activity.stats && S.activity.stats.actions_count) || 0;
+    const summaryBar = h('div', { class: 'stats-summary-bar', id: 'gaps-stats-summary' },
+      h('span', { class: 'stats-summary-item' }, h('strong', null, formatDuration(timeTotalS)), 'time spent'),
+      h('span', { class: 'stats-summary-item' }, icon('check', 'ol-check'), h('strong', null, String(lecDoneTotal)), 'lessons done'),
+      h('span', { class: 'stats-summary-item' }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), h('strong', null, String(lecVisitedTotal)), 'lessons visited'),
+      h('span', { class: 'stats-summary-item' }, icon('check', 'ol-check'), h('strong', null, String(secDoneTotal)), 'sections done'),
+      secVisitedTotal > 0 ? h('span', { class: 'stats-summary-item' }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), h('strong', null, String(secVisitedTotal)), 'visited') : null,
+      h('span', { class: 'stats-summary-item' }, h('strong', null, String(actionsTotal)), 'actions'),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn btn-small', id: 'gaps-open-stats', onclick: () => openStatsDialog() }, 'View stats & activity'));
+    add(inner, h('h1', { id: 'gaps-title' }, 'Gaps & Roadmap'), summaryBar, renderFsrsSection(), renderProbeSection());
 
     // --- Reviews: the one thing to do next -----------------------------------
     add(inner, h('section', { 'aria-labelledby': 'reviews-title' },
@@ -3342,9 +3568,15 @@
         if (a.added_min) evo.push(h('span', { class: 'evo' }, `+${a.added_min} min`));
         if (a.overflow) evo.push(h('span', { class: 'evo' }, `${a.overflow} held`));
         // The sheet opens in the view the roadmap is in: Base shows the authored lecture only.
-        cards.push(h('button', { type: 'button', class: 'lec', dataset: { current: String(l.lecture_id === S.lectureId), status: l.status }, onclick: () => openLectureDetail(l.lecture_id, S.roadmapMode) },
+        const lp = lectureProgressInfo(l.lecture_id);
+        cards.push(h('button', { type: 'button', class: 'lec', dataset: { current: String(l.lecture_id === S.lectureId), status: l.status, progress: lp.state }, onclick: () => openLectureDetail(l.lecture_id, S.roadmapMode) },
           h('span', { class: 'lec-id' }, h('span', null, l.lecture_id),
-            h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'),
+            lp.state === 'completed'
+              ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, icon('check', ''), 'Done')
+              : lp.state === 'visited'
+                ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), lp.total ? `Visited · ${lp.done}/${lp.total}` : 'Visited')
+                : h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'),
+            lp.time_spent_s >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(lp.time_spent_s)) : null,
             l.lecture_id === S.lectureId ? h('span', { class: 'badge', dataset: { sev: 'primary' } }, 'Current') : null),
           h('span', { class: 'lec-title' }, lectureName(l)),
           h('span', { class: 'lec-evo' }, evo)));
@@ -3402,8 +3634,10 @@
     } catch (e) { toast(errorText(e)); return false; }
     if (gen !== S.seriesGen) return false; // the course was switched while this was loading
     stopPlayer();
+    flushStudyTime({ force: true });
     S.segmentId = null; S.detour = null; S.resume = null; S.scroll.clear();
     setLecture(id, l);
+    logClientAction('lecture_open', { lecture_id: id, label: `Opened ${id} · ${lectureName(l.base || l)}` });
     S.navGen += 1;
     for (const d of [$('lecture-dialog'), $('detail-dialog')]) if (d.open) d.close();
     S.detailLecture = null;
@@ -3433,13 +3667,19 @@
       for (const id of ph.lecture_ids) {
         const l = lectureMeta(id);
         const a = l.adjustments;
+        const lp = lectureProgressInfo(id);
         for (const s of supplementalFor(id, 'before', ['active', 'completed'])) add(list, supRow(s));
-        add(list, h('button', { type: 'button', class: 'lec-row', 'aria-current': String(id === S.lectureId), onclick: () => studyLecture(id) },
+        add(list, h('button', { type: 'button', class: 'lec-row', 'aria-current': String(id === S.lectureId), dataset: { lecture: id, progress: lp.state }, onclick: () => studyLecture(id) },
           h('span', { class: 'mono muted' }, id),
           h('span', null, lectureName(l)),
           h('span', { class: 'row', style: 'gap:4px;flex-wrap:nowrap' },
+            lp.time_spent_s >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(lp.time_spent_s)) : null,
             a.active ? h('span', { class: 'evo' }, `${a.active} for you`) : null,
-            h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'))));
+            lp.state === 'completed'
+              ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, icon('check', ''), 'Done')
+              : lp.state === 'visited'
+                ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, h('span', { class: 'ol-visited', 'aria-hidden': 'true' }), lp.total ? `Visited · ${lp.done}/${lp.total}` : 'Visited')
+                : h('span', { class: 'badge', dataset: { sev: l.status === 'full' ? 'ok' : 'quiet' } }, l.status === 'full' ? 'Available' : 'Planned'))));
         for (const s of supplementalFor(id, 'after', ['active', 'completed'])) add(list, supRow(s));
       }
     }
@@ -4935,6 +5175,7 @@
           dataset: { act: 'read-paper', proposition: p.proposition_id },
           onclick: () => openPaperFromRef({
             arxiv_id_or_url: c.arxiv_id || undefined,
+            pdf_url: c.pdf_url || undefined,
             url: c.url || undefined,
             title: c.title || undefined,
             year: c.year || undefined,
@@ -5707,6 +5948,9 @@
   const P = {
     papers: [], loaded: false, loading: false, listError: null, filterStatus: '',
     activeId: null, paper: null, pdfCached: false, pdfBlobUrl: null, pdfPaperId: null, pdfLoading: false, pdfError: null,
+    pdfBytes: null, pdfTicketUrl: null, pdfFetching: false, pdfViewMode: 'auto', pdfNumPages: null, pdfScale: 1.2,
+    pdfCanvasError: null, pdfDoc: null, pdfDocPaperId: null, pdfRenderGen: 0, pdfjsPromise: null,
+    visitedSections: new Set(),
     fetchStatus: null,
     paperGen: 0, codeGen: 0, codeEditRev: 0, codeSaveOpId: 0,
     openingRef: false, openRefTitle: '', openRefSeq: 0,
@@ -5735,6 +5979,7 @@
         scaffold: makeScaffoldDraft(),
         propDraft: makePropDraft(),
         relDraft: makeRelDraft(),
+        visitedSections: new Set(),
       });
     }
     return P.paperDrafts.get(paperId);
@@ -5748,6 +5993,7 @@
       P.scaffold = makeScaffoldDraft();
       P.propDraft = makePropDraft();
       P.relDraft = makeRelDraft();
+      P.visitedSections = new Set();
       return;
     }
     P.notesDraft = entry.notesDraft;
@@ -5756,6 +6002,7 @@
     P.scaffold = entry.scaffold;
     P.propDraft = entry.propDraft;
     P.relDraft = entry.relDraft;
+    P.visitedSections = entry.visitedSections;
   }
 
   const pinnedPage = () => (Number.isInteger(P.pin.page) && P.pin.page >= 1 ? P.pin.page : null);
@@ -5822,35 +6069,201 @@
     return secs.find((s) => norm(s.title).includes(needle) || needle.includes(norm(s.title))) || null;
   }
 
+  const PDFJS_CDN_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.4.120/build/pdf.min.js';
+  const PDFJS_WORKER_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.4.120/build/pdf.worker.min.js';
+  function hasPdfHeader(bytes) {
+    return bytes && bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+  }
+  function localPdfOrigin() {
+    const hostPort = S.course && S.course.host && Number.isInteger(S.course.host.local_http_port) && S.course.host.local_http_port > 0
+      ? S.course.host.local_http_port
+      : null;
+    if (hostPort) return `http://127.0.0.1:${hostPort}`;
+    if (window.location && /^https?:$/.test(window.location.protocol)) return window.location.origin;
+    return null;
+  }
+  function supportsCanvasPdf() {
+    try {
+      if (typeof document.createElement !== 'function') return false;
+      const c = document.createElement('canvas');
+      return Boolean(c && typeof c.getContext === 'function' && c.getContext('2d'));
+    } catch { return false; }
+  }
+  function nativePdfFrameBaseUrl() {
+    const isHttp = window.location && /^https?:$/.test(window.location.protocol);
+    if (!isHttp && P.pdfTicketUrl) return P.pdfTicketUrl;
+    return P.pdfBlobUrl || P.pdfTicketUrl || null;
+  }
+  function ensurePdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (P.pdfjsPromise) return P.pdfjsPromise;
+    P.pdfjsPromise = new Promise((resolve, reject) => {
+      if (typeof document.createElement !== 'function' || !document.head) {
+        reject(new Error('no_dom_head'));
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = PDFJS_CDN_URL;
+      script.async = true;
+      let done = false;
+      const timer = window.setTimeout(() => {
+        if (done) return;
+        done = true;
+        reject(new Error('pdfjs_timeout'));
+      }, 8000);
+      script.onload = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        if (window.pdfjsLib) {
+          try {
+            if (window.pdfjsLib.GlobalWorkerOptions) window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+          } catch { /* ignore */ }
+          resolve(window.pdfjsLib);
+        } else {
+          reject(new Error('pdfjs_missing'));
+        }
+      };
+      script.onerror = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        reject(new Error('pdfjs_load_failed'));
+      };
+      document.head.appendChild(script);
+    }).catch((err) => {
+      P.pdfjsPromise = null;
+      throw err;
+    });
+    return P.pdfjsPromise;
+  }
+
   function revokePaperBlob() {
     if (P.pdfBlobUrl) {
       try { URL.revokeObjectURL(P.pdfBlobUrl); } catch { /* ignore */ }
       P.pdfBlobUrl = null;
       P.pdfPaperId = null;
     }
+    if (P.pdfDoc) {
+      try { P.pdfDoc.destroy(); } catch { /* ignore */ }
+      P.pdfDoc = null;
+      P.pdfDocPaperId = null;
+    }
+    P.pdfBytes = null;
+    P.pdfTicketUrl = null;
+    P.pdfNumPages = null;
+    P.pdfCanvasError = null;
+    P.pdfRenderGen += 1;
   }
 
   async function loadPaperPdf(paperId, paperGen = P.paperGen) {
     if (!paperId) return;
-    if (P.pdfPaperId === paperId && P.pdfBlobUrl) return;
+    if (P.pdfPaperId === paperId && (P.pdfBlobUrl || P.pdfTicketUrl)) return;
     if (P.pdfLoading && P.pdfLoadingId === paperId && P.pdfLoadingGen === paperGen) return;
     revokePaperBlob();
     P.pdfLoading = true; P.pdfLoadingId = paperId; P.pdfLoadingGen = paperGen; P.pdfError = null;
     if (S.layout === 'papers' && P.activeId === paperId && P.paperGen === paperGen) renderPaperPdf();
     try {
-      const res = await rawPost('/api/papers/pdf', { paper_id: paperId });
-      if (!res.ok) throw new Error(`http_${res.status}`);
-      const blob = await res.blob();
+      let bytes = null;
+      let blob = null;
+      try {
+        const res = await rawPost('/api/papers/pdf', { paper_id: paperId });
+        if (res && res.ok) {
+          if (typeof res.arrayBuffer === 'function') {
+            const ab = await res.arrayBuffer();
+            if (ab) bytes = new Uint8Array(ab);
+          }
+          if (bytes) {
+            blob = new Blob([bytes], { type: 'application/pdf' });
+          } else if (typeof res.blob === 'function') {
+            const rawBlob = await res.blob();
+            blob = rawBlob && rawBlob.type === 'application/pdf' ? rawBlob : new Blob([rawBlob], { type: 'application/pdf' });
+          }
+        }
+      } catch { /* fall through to ticket recovery */ }
+
+      const isHttp = window.location && /^https?:$/.test(window.location.protocol);
+      const needsTicket = supportsCanvasPdf() || !isHttp || !blob || (bytes && !hasPdfHeader(bytes));
+      let ticketUrl = null;
+      if (needsTicket) {
+        const origin = localPdfOrigin();
+        if (origin) {
+          try {
+            const tRes = await api('/api/papers/pdf/ticket', { paper_id: paperId });
+            if (tRes && tRes.ticket) ticketUrl = `${origin}/api/papers/pdf-view?ticket=${encodeURIComponent(tRes.ticket)}`;
+          } catch { /* ticket optional when blob works */ }
+        }
+      }
+      if ((!blob || (bytes && !hasPdfHeader(bytes))) && ticketUrl) {
+        const tFetch = await fetch(ticketUrl);
+        if (tFetch && tFetch.ok) {
+          const ab = await tFetch.arrayBuffer();
+          const tBytes = new Uint8Array(ab);
+          if (hasPdfHeader(tBytes)) {
+            bytes = tBytes;
+            blob = new Blob([bytes], { type: 'application/pdf' });
+          }
+        }
+      }
+      if (!blob && !ticketUrl) throw new Error('pdf_load_failed');
       if (P.activeId !== paperId || P.paperGen !== paperGen) return;
-      const url = URL.createObjectURL(blob);
+      const url = blob ? URL.createObjectURL(blob) : null;
       revokePaperBlob();
       P.pdfBlobUrl = url;
+      P.pdfBytes = bytes && hasPdfHeader(bytes) ? bytes : null;
+      P.pdfTicketUrl = ticketUrl;
       P.pdfPaperId = paperId;
+      if (typeof logClientAction === 'function') {
+        logClientAction('paper_pdf_view', { paper_id: paperId, label: (P.paper && P.paper.title) || paperId });
+      }
     } catch {
-      if (P.activeId === paperId && P.paperGen === paperGen) P.pdfError = 'Could not load the cached PDF. Upload a local .pdf file instead.';
+      if (P.activeId === paperId && P.paperGen === paperGen) P.pdfError = 'Could not load the cached PDF. Try Fetch PDF or upload a local .pdf file.';
     } finally {
       if (P.pdfLoadingId === paperId && P.pdfLoadingGen === paperGen) { P.pdfLoadingId = null; P.pdfLoadingGen = null; }
       if (P.activeId === paperId && P.paperGen === paperGen) { P.pdfLoading = false; if (S.layout === 'papers') renderPaperPdf(); }
+    }
+  }
+
+  async function fetchPaperPdf(paperId) {
+    const paper = P.paper && P.paper.paper_id === paperId ? P.paper : null;
+    if (!paperId || !paper || P.pdfFetching) return;
+    const gen = P.paperGen;
+    P.pdfFetching = true;
+    P.pdfError = null;
+    P.fetchStatus = null;
+    if (S.layout === 'papers') renderPaperPdf();
+    try {
+      const payload = omitEmpty({
+        paper_id: paperId,
+        arxiv_id_or_url: paper.arxiv_id || undefined,
+        pdf_url: paper.pdf_url || undefined,
+        fetch_remote: true,
+        fetch_pdf: true,
+      });
+      const res = await api('/api/papers/open', payload);
+      if (P.activeId !== paperId || P.paperGen !== gen) return;
+      P.paper = res.paper || P.paper;
+      P.fetchStatus = res.fetch_status || null;
+      P.pdfCached = Boolean(res.paper && res.paper.pdf_local);
+      const idx = P.papers.findIndex((x) => x && x.paper_id === paperId);
+      if (idx >= 0 && res.paper) P.papers[idx] = res.paper;
+      if (P.pdfCached) {
+        revokePaperBlob();
+        await loadPaperPdf(paperId, gen);
+        toast('PDF fetched and cached locally.');
+      } else {
+        P.pdfError = (res.fetch_status && res.fetch_status.manual_hint) || 'Could not fetch the PDF automatically. You can upload a local .pdf file instead.';
+      }
+    } catch (e) {
+      if (P.activeId === paperId && P.paperGen === gen) {
+        P.pdfError = errorText(e);
+        toast(P.pdfError);
+      }
+    } finally {
+      if (P.activeId === paperId && P.paperGen === gen) {
+        P.pdfFetching = false;
+        if (S.layout === 'papers') renderPaperPdf();
+      }
     }
   }
 
@@ -6140,10 +6553,11 @@
     renderPapers();
     try {
       const isArxiv = isArxivRef(val);
-      const isPdf = !isArxiv && isExplicitPdfUrl(val);
+      const derivedPdf = !isArxiv ? derivePdfUrl(val) : null;
+      const isPdf = !isArxiv && (isExplicitPdfUrl(val) || Boolean(derivedPdf));
       const payload = omitEmpty({
-        arxiv_id_or_url: val && !isPdf ? val : undefined,
-        pdf_url: isPdf ? val : undefined,
+        arxiv_id_or_url: val && (!isPdf || derivedPdf) ? val : undefined,
+        pdf_url: derivedPdf || (isPdf ? val : undefined),
         title: title || undefined,
         fetch_remote: Boolean(val),
         ...(isArxiv || isPdf ? { fetch_pdf: true } : {}),
@@ -6166,10 +6580,11 @@
     const urlStr = typeof ref.url === 'string' ? ref.url.trim() : '';
     const refPdfUrl = typeof ref.pdf_url === 'string' ? ref.pdf_url.trim() : '';
     const isArxiv = isArxivRef(ref.arxiv_id_or_url) || isArxivRef(urlStr);
-    const isPdf = Boolean(refPdfUrl) || (!isArxiv && isExplicitPdfUrl(urlStr));
+    const derivedPdf = !isArxiv && !refPdfUrl ? derivePdfUrl(urlStr) : null;
+    const isPdf = Boolean(refPdfUrl) || Boolean(derivedPdf) || (!isArxiv && isExplicitPdfUrl(urlStr));
     const payload = omitEmpty({
       arxiv_id_or_url: ref.arxiv_id_or_url || (isArxiv ? urlStr : undefined),
-      pdf_url: refPdfUrl || (!isArxiv && isExplicitPdfUrl(urlStr) ? urlStr : undefined),
+      pdf_url: refPdfUrl || derivedPdf || (!isArxiv && isExplicitPdfUrl(urlStr) ? urlStr : undefined),
       url: !isArxiv && urlStr && !isExplicitPdfUrl(urlStr) ? urlStr : undefined,
       title: ref.title || undefined,
       authors: Array.isArray(ref.authors) ? ref.authors : undefined,
@@ -6323,17 +6738,17 @@
     P.progressChains.set(paperId, chain);
   }
 
-  function setPdfFrameSrc(frame, blobUrl, page, { forceReload = false } = {}) {
+  function setPdfFrameSrc(frame, baseUrl, page, { forceReload = false } = {}) {
     const p = Math.max(1, parseInt(page, 10) || 1);
-    const target = `${blobUrl}#page=${p}`;
+    const target = `${baseUrl}#page=${p}`;
     const cur = frame.getAttribute('src') || '';
     if (cur === target && !forceReload) return;
-    const sameDoc = cur.split('#')[0] === blobUrl;
+    const sameDoc = cur.split('#')[0] === baseUrl;
     if (sameDoc && cur !== '' && frame.parentNode) {
       // Replace the iframe element so built-in PDF viewers honor a hash-only #page jump.
       const fresh = h('iframe', {
         id: 'paper-pdf-frame', class: 'pdf-frame', title: 'PDF Viewer',
-        src: target, dataset: { paperId: frame.dataset.paperId || '', blobUrl, page: String(p) },
+        src: target, dataset: { paperId: frame.dataset.paperId || '', blobUrl: frame.dataset.blobUrl || baseUrl, page: String(p) },
       });
       if (typeof frame.replaceWith === 'function') frame.replaceWith(fresh);
       else { const parent = frame.parentNode; parent.removeChild(frame); parent.appendChild(fresh); }
@@ -6344,9 +6759,80 @@
   }
 
   function syncPdfFramePage(forceReload = false) {
+    const canvas = $('paper-pdf-canvas');
+    if (canvas && P.paper && P.pdfBytes && P.pdfViewMode !== 'native' && !P.pdfCanvasError && supportsCanvasPdf()) {
+      renderPdfCanvasPage(P.paper.paper_id, pinnedPage() || 1);
+      return;
+    }
     const frame = $('paper-pdf-frame');
-    if (!frame || !P.pdfBlobUrl) return;
-    setPdfFrameSrc(frame, P.pdfBlobUrl, pinnedPage() || 1, { forceReload });
+    const baseUrl = nativePdfFrameBaseUrl();
+    if (!frame || !baseUrl) return;
+    setPdfFrameSrc(frame, baseUrl, pinnedPage() || 1, { forceReload });
+  }
+
+  async function renderPdfCanvasPage(paperId, pageNum) {
+    if (!P.pdfBytes || !supportsCanvasPdf()) return;
+    const rGen = ++P.pdfRenderGen;
+    const pGen = P.paperGen;
+    const statusEl = $('paper-pdf-canvas-status');
+    if (statusEl) { statusEl.hidden = false; statusEl.textContent = 'Rendering page…'; }
+    try {
+      const pdfjsLib = await ensurePdfJs();
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      let doc = P.pdfDocPaperId === paperId ? P.pdfDoc : null;
+      if (!doc) {
+        try {
+          doc = await pdfjsLib.getDocument({ data: P.pdfBytes.slice(), isEvalSupported: false }).promise;
+        } catch {
+          doc = await pdfjsLib.getDocument({ data: P.pdfBytes.slice(), disableWorker: true, isEvalSupported: false }).promise;
+        }
+        if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) {
+          try { doc.destroy(); } catch { /* ignore */ }
+          return;
+        }
+        P.pdfDoc = doc;
+        P.pdfDocPaperId = paperId;
+        P.pdfNumPages = doc.numPages;
+        if (P.paper && P.paper.reading_progress && P.paper.reading_progress.total_pages == null) {
+          updatePaperProgress({ total_pages: doc.numPages });
+        }
+      }
+      const total = doc.numPages || 1;
+      const target = Math.max(1, Math.min(total, parseInt(pageNum, 10) || 1));
+      const page = await doc.getPage(target);
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      const canvas = $('paper-pdf-canvas');
+      if (!canvas) return;
+      const stage = canvas.parentElement;
+      const rawViewport = page.getViewport({ scale: 1 });
+      let scale = P.pdfScale;
+      if (P.pdfScale === 'fit' && stage && stage.clientWidth > 40) {
+        scale = Math.max(0.5, Math.min(3, (stage.clientWidth - 32) / rawViewport.width));
+      } else if (typeof scale !== 'number' || !Number.isFinite(scale)) {
+        scale = 1.2;
+      }
+      const viewport = page.getViewport({ scale });
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.ceil(viewport.width * dpr);
+      canvas.height = Math.ceil(viewport.height * dpr);
+      canvas.style.width = `${Math.ceil(viewport.width)}px`;
+      canvas.style.height = `${Math.ceil(viewport.height)}px`;
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      const infoEl = $('paper-pdf-page-info');
+      if (infoEl) infoEl.textContent = `Page ${target} / ${total}`;
+      const prevBtn = $('paper-pdf-prev');
+      const nextBtn = $('paper-pdf-next');
+      if (prevBtn) prevBtn.disabled = target <= 1;
+      if (nextBtn) nextBtn.disabled = target >= total;
+      if (statusEl) statusEl.hidden = true;
+    } catch {
+      if (P.pdfRenderGen !== rGen || P.activeId !== paperId || P.paperGen !== pGen) return;
+      P.pdfCanvasError = 'Canvas PDF renderer unavailable; using built-in viewer.';
+      renderPaperPdf();
+    }
   }
 
   function renderPaperPdf() {
@@ -6368,10 +6854,26 @@
       : null;
 
     const pg = pinnedPage();
+    const canFetch = Boolean(paper.pdf_url || paper.arxiv_id);
+    const useCanvas = P.pdfCached && supportsCanvasPdf() && Boolean(P.pdfBytes) && P.pdfViewMode !== 'native' && !P.pdfCanvasError;
+    const showModeToggle = P.pdfCached && supportsCanvasPdf() && Boolean(P.pdfBytes) && !P.pdfCanvasError;
+    const cachedLabel = pg !== null
+      ? (P.pdfNumPages ? `Cached · p. ${pg} / ${P.pdfNumPages}` : `Cached · p. ${pg}`)
+      : (P.pdfNumPages ? `Cached · ${P.pdfNumPages} pp.` : 'Cached');
     const head = h('div', { class: 'paper-pdf-head' },
       h('strong', { class: 'small' }, 'PDF Viewer'),
-      P.pdfCached ? h('span', { class: 'badge', dataset: { sev: 'ok' } }, pg !== null ? `Cached · p. ${pg}` : 'Cached') : h('span', { class: 'badge', dataset: { sev: 'quiet' } }, 'No local PDF'),
+      P.pdfCached ? h('span', { class: 'badge', dataset: { sev: 'ok' } }, cachedLabel) : h('span', { class: 'badge', dataset: { sev: 'quiet' } }, 'No local PDF'),
+      showModeToggle ? h('button', {
+        type: 'button', class: 'btn btn-small btn-ghost', id: 'paper-pdf-mode-toggle',
+        onclick: () => { P.pdfViewMode = P.pdfViewMode === 'native' ? 'canvas' : 'native'; renderPaperPdf(); },
+      }, useCanvas ? 'Native viewer' : 'Canvas viewer') : null,
       h('span', { class: 'spacer' }),
+      !P.pdfCached && canFetch ? h('button', {
+        type: 'button', class: 'btn btn-small btn-primary', id: 'paper-pdf-fetch', disabled: P.pdfFetching,
+        dataset: { fk: 'paper-pdf-fetch' },
+        onclick: () => fetchPaperPdf(paper.paper_id),
+      }, P.pdfFetching ? 'Fetching…' : 'Fetch PDF') : null,
+      P.pdfCached && P.pdfTicketUrl ? extLink(P.pdfTicketUrl, 'Open local ↗', 'small') : null,
       paper.pdf_url ? extLink(paper.pdf_url, 'Open PDF ↗', 'small') : null,
       makeUploadBtn('paper-upload-input', P.pdfCached ? 'Replace .pdf' : 'Upload local .pdf'),
       P.pdfCached ? h('button', {
@@ -6379,31 +6881,66 @@
         onclick: () => deletePaperPdf(paper.paper_id),
       }, 'Delete PDF') : null);
 
-    const existingFrame = $('paper-pdf-frame');
     const targetPage = pg || 1;
-    const wantedSrc = P.pdfBlobUrl ? `${P.pdfBlobUrl}#page=${targetPage}` : null;
-    if (P.pdfCached && P.pdfBlobUrl && !P.pdfLoading && existingFrame && existingFrame.dataset.paperId === paper.paper_id && existingFrame.dataset.blobUrl === P.pdfBlobUrl) {
+    const frameBase = nativePdfFrameBaseUrl();
+    const existingFrame = $('paper-pdf-frame');
+    const wantedSrc = frameBase ? `${frameBase}#page=${targetPage}` : null;
+    if (!useCanvas && P.pdfCached && frameBase && !P.pdfLoading && !P.pdfFetching && existingFrame && existingFrame.dataset.paperId === paper.paper_id && (existingFrame.dataset.blobUrl === (P.pdfBlobUrl || frameBase))) {
       const oldHead = slot.querySelector('.paper-pdf-head');
       if (oldHead) slot.removeChild(oldHead);
       slot.prepend(head);
-      setPdfFrameSrc(existingFrame, P.pdfBlobUrl, targetPage);
+      setPdfFrameSrc(existingFrame, frameBase, targetPage);
       return;
     }
 
     clear(slot);
     add(slot, head, warn);
-    if (P.pdfLoading) {
+    if (P.pdfFetching) {
+      add(slot, h('div', { class: 'paper-pdf-empty' }, 'Fetching PDF from source…'));
+    } else if (P.pdfLoading) {
       add(slot, h('div', { class: 'paper-pdf-empty' }, 'Loading cached PDF…'));
-    } else if (P.pdfCached && P.pdfBlobUrl) {
+    } else if (useCanvas) {
+      const goPage = (nextPg) => {
+        const total = P.pdfNumPages || 9999;
+        const clamped = Math.max(1, Math.min(total, nextPg));
+        P.pin.page = clamped;
+        const pi = $('paper-page');
+        if (pi) pi.value = String(clamped);
+        updatePaperProgress({ current_page: clamped }, { fromPin: true });
+        renderPaperPinboard();
+        renderPdfCanvasPage(paper.paper_id, clamped);
+      };
+      const zoomLabel = P.pdfScale === 'fit' ? 'Fit' : `${Math.round(Number(P.pdfScale || 1.2) * 100)}%`;
+      const toolbar = h('div', { class: 'pdf-canvas-toolbar' },
+        h('button', { type: 'button', class: 'btn btn-small', id: 'paper-pdf-prev', disabled: targetPage <= 1, onclick: () => goPage((pinnedPage() || 1) - 1) }, '‹ Prev'),
+        h('span', { class: 'small muted kbd-time', id: 'paper-pdf-page-info' }, P.pdfNumPages ? `Page ${targetPage} / ${P.pdfNumPages}` : `Page ${targetPage}`),
+        h('button', { type: 'button', class: 'btn btn-small', id: 'paper-pdf-next', disabled: Boolean(P.pdfNumPages && targetPage >= P.pdfNumPages), onclick: () => goPage((pinnedPage() || 1) + 1) }, 'Next ›'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Zoom out', onclick: () => { P.pdfScale = Math.max(0.6, (typeof P.pdfScale === 'number' ? P.pdfScale : 1.2) - 0.2); renderPaperPdf(); } }, '−'),
+        h('span', { class: 'small muted kbd-time' }, zoomLabel),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Zoom in', onclick: () => { P.pdfScale = Math.min(2.6, (typeof P.pdfScale === 'number' ? P.pdfScale : 1.2) + 0.2); renderPaperPdf(); } }, '+'),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: () => { P.pdfScale = 'fit'; renderPaperPdf(); } }, 'Fit'));
+      const stage = h('div', { class: 'pdf-canvas-stage' },
+        h('div', { class: 'pdf-canvas-status muted small', id: 'paper-pdf-canvas-status', hidden: true }),
+        h('canvas', { id: 'paper-pdf-canvas', class: 'pdf-canvas-page' }));
+      add(slot, toolbar, stage);
+      renderPdfCanvasPage(paper.paper_id, targetPage);
+    } else if (P.pdfCached && frameBase) {
       add(slot, h('iframe', {
         id: 'paper-pdf-frame', class: 'pdf-frame', title: 'PDF Viewer',
-        src: wantedSrc, dataset: { paperId: paper.paper_id, blobUrl: P.pdfBlobUrl, page: String(targetPage) },
+        src: wantedSrc, dataset: { paperId: paper.paper_id, blobUrl: P.pdfBlobUrl || frameBase, page: String(targetPage) },
       }));
     } else {
       add(slot, h('div', { class: 'paper-pdf-empty' },
-        h('p', null, P.pdfError || 'No local PDF cached yet. Upload a local .pdf file to read it right here.'),
-        makeUploadBtn('paper-upload-empty-input', 'Upload local .pdf'),
-        paper.pdf_url ? extLink(paper.pdf_url, 'Open PDF ↗') : null));
+        h('p', null, P.pdfError || (canFetch ? 'No local PDF cached yet. Fetch it automatically or upload a local .pdf file.' : 'No local PDF cached yet. Upload a local .pdf file to read it right here.')),
+        h('div', { class: 'row', style: 'justify-content:center' },
+          canFetch ? h('button', {
+            type: 'button', class: 'btn btn-small btn-primary', id: 'paper-pdf-fetch-empty', disabled: P.pdfFetching,
+            dataset: { fk: 'paper-pdf-fetch-empty' },
+            onclick: () => fetchPaperPdf(paper.paper_id),
+          }, P.pdfFetching ? 'Fetching…' : 'Fetch PDF') : null,
+          makeUploadBtn('paper-upload-empty-input', 'Upload local .pdf'),
+          paper.pdf_url ? extLink(paper.pdf_url, 'Open PDF ↗') : null)));
     }
   }
 
@@ -6853,7 +7390,7 @@
           h('div', { class: 'row' },
             h('button', {
               type: 'button', class: 'btn btn-small',
-              onclick: () => openPaperFromRef({ arxiv_id_or_url: r.arxiv_id || undefined, url: r.url || undefined, title: r.title, series_id: S.seriesId || undefined }),
+              onclick: () => openPaperFromRef({ arxiv_id_or_url: r.arxiv_id || undefined, pdf_url: r.pdf_url || undefined, url: r.url || undefined, title: r.title, series_id: S.seriesId || undefined }),
             }, 'Open in Paper Reader'))))
           : h('p', { class: 'muted small' }, 'No related papers listed yet. Add prerequisites, follow-ups, contrasts, or implementations.'));
     }
@@ -7151,13 +7688,16 @@
         sections.slice(0, 24).map((s) => {
           const isDoneSec = completedSet.has(s.section_id);
           const isActiveSec = Boolean(activeSec && activeSec.section_id === s.section_id);
+          if (isActiveSec) P.visitedSections.add(s.section_id);
+          const isVisitedSec = isDoneSec || isActiveSec || P.visitedSections.has(s.section_id);
           return h('span', { class: 'sec-chip-wrap' },
             h('button', {
               type: 'button', class: 'chip-btn', 'aria-pressed': String(isActiveSec),
-              dataset: { sectionId: s.section_id, fk: `psec-${s.section_id}` },
+              dataset: { sectionId: s.section_id, fk: `psec-${s.section_id}`, visited: String(isVisitedSec), done: String(isDoneSec) },
               onclick: () => {
                 P.pin.section = s.title || s.section_id;
                 P.activeSectionId = s.section_id;
+                P.visitedSections.add(s.section_id);
                 const si = $('paper-section');
                 if (si) si.value = P.pin.section;
                 if (Number.isInteger(s.page) && s.page >= 1) {
@@ -7176,15 +7716,16 @@
             h('button', {
               type: 'button', class: 'sec-done-btn', 'aria-pressed': String(isDoneSec),
               'aria-label': `${isDoneSec ? 'Unmark' : 'Mark'} section ${s.title} as read`,
-              title: isDoneSec ? 'Marked read (click to undo)' : 'Mark section read',
-              dataset: { fk: `psec-done-${s.section_id}`, sectionDone: s.section_id },
+              title: isDoneSec ? 'Marked read (click to undo)' : (isVisitedSec ? 'Visited · click to mark read' : 'Mark section read'),
+              dataset: { fk: `psec-done-${s.section_id}`, sectionDone: s.section_id, visited: String(isVisitedSec) },
               onclick: () => {
                 const next = new Set(completedSet);
                 if (next.has(s.section_id)) next.delete(s.section_id);
                 else next.add(s.section_id);
+                P.visitedSections.add(s.section_id);
                 updatePaperProgress({ completed_sections: [...next] });
               },
-            }, '✓'));
+            }, isDoneSec ? '✓' : (isVisitedSec ? '●' : '✓')));
         })) : null,
       activeSec && (activeSec.summary_md || activeEqs.length) ? h('div', { class: 'paper-active-section', id: 'paper-active-section', dataset: { sectionId: activeSec.section_id } },
         h('div', { class: 'eyebrow' }, activeSec.title && activeSec.section_id && activeSec.title.toLowerCase().includes(activeSec.section_id.toLowerCase())
@@ -8640,7 +9181,160 @@
     }
     window.open(`/companion${window.location.search || ''}`, '_blank', 'noopener');
   }
+  const ACTION_CAT_MAP = {
+    lessons: new Set(['lecture_open', 'segment_visit', 'segment_done', 'segment_undone', 'lecture_completed', 'video_play', 'resource_open', 'layout_switch']),
+    checks: new Set(['quiz_submit', 'exercise_update', 'prediction_submit', 'probe_start', 'probe_answer']),
+    papers: new Set(['paper_open', 'paper_pdf_fetch', 'paper_pdf_upload', 'paper_pdf_delete', 'paper_pdf_view', 'paper_progress', 'paper_probe', 'paper_code_save', 'paper_delete']),
+    notes: new Set(['note_create', 'note_update', 'note_delete', 'question_ask', 'overlay_mutate']),
+  };
+  const ACTION_LABEL = {
+    lecture_open: 'Opened lesson', segment_visit: 'Visited section', segment_done: 'Completed', segment_undone: 'Unmarked',
+    lecture_completed: 'Lesson finished', quiz_submit: 'Check', exercise_update: 'Lab', prediction_submit: 'Prediction',
+    question_ask: 'Question', probe_start: 'Probe', probe_answer: 'Probe answer', overlay_mutate: 'Study plan',
+    paper_open: 'Paper', paper_pdf_fetch: 'PDF fetched', paper_pdf_upload: 'PDF uploaded', paper_pdf_delete: 'PDF deleted',
+    paper_pdf_view: 'PDF viewed', paper_progress: 'Paper progress', paper_probe: 'Paper probe', paper_code_save: 'Paper code',
+    paper_delete: 'Paper deleted', note_create: 'Note added', note_update: 'Note edited', note_delete: 'Note deleted',
+    resource_open: 'Resource', video_play: 'Video', layout_switch: 'View',
+  };
+  const ACTION_SEV = {
+    segment_done: 'ok', lecture_completed: 'ok', paper_pdf_fetch: 'ok', paper_pdf_upload: 'ok',
+    segment_visit: 'minor', lecture_open: 'minor', paper_open: 'minor', paper_pdf_view: 'minor',
+    quiz_submit: 'primary', exercise_update: 'primary', prediction_submit: 'primary',
+    question_ask: 'stretch', paper_probe: 'stretch',
+    note_delete: 'severe', paper_delete: 'severe', paper_pdf_delete: 'severe',
+  };
+  function formatActionTime(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      const diffS = Math.round((Date.now() - d.getTime()) / 1000);
+      if (diffS < 60) return 'just now';
+      if (diffS < 3600) return `${Math.floor(diffS / 60)}m ago`;
+      if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`;
+      return d.toISOString().slice(0, 10);
+    } catch { return ''; }
+  }
+  async function openStatsDialog() {
+    const dlg = $('stats-dialog');
+    if (!dlg) return;
+    renderStatsDialog();
+    if (!dlg.open) dlg.showModal();
+    await loadActivityStats({ limit: 100 });
+    if (dlg.open) renderStatsDialog();
+  }
+  function renderStatsDialog() {
+    const dlg = $('stats-dialog');
+    if (!dlg) return;
+    const stats = S.activity.stats || {};
+    const actions = S.activity.recentActions || [];
+    const filter = S.activity.filter || 'all';
+    const hasCourse = !noCourseMounted() && S.course && S.course.course && Array.isArray(S.course.roadmap);
+    const roadMetas = hasCourse ? S.course.roadmap.map((r) => ({ meta: r, info: lectureProgressInfo(r.lecture_id) })) : [];
+    const lecDone = roadMetas.filter((x) => x.info.state === 'completed').length;
+    const lecVisited = roadMetas.filter((x) => x.info.state === 'visited').length;
+    const secDone = roadMetas.reduce((n, x) => n + x.info.done, 0);
+    const secVisitedOnly = roadMetas.reduce((n, x) => n + Math.max(0, x.info.visited - x.info.done), 0);
+    const totalTimeS = Math.max(stats.total_time_s || 0, roadMetas.reduce((n, x) => n + x.info.time_spent_s, 0));
+    const todayTimeS = stats.today_time_s || 0;
+    const totalActions = stats.actions_count || actions.length;
+    const papersOpened = stats.papers_opened || 0;
+
+    const kpi = h('div', { class: 'stats-grid' },
+      h('div', { class: 'stats-card' }, h('b', null, formatDuration(totalTimeS)), h('span', null, 'Total time spent')),
+      h('div', { class: 'stats-card' }, h('b', null, formatDuration(todayTimeS)), h('span', null, 'Spent today')),
+      h('div', { class: 'stats-card', dataset: { tone: 'done' } }, h('b', null, String(lecDone)), h('span', null, hasCourse ? `Lessons done / ${roadMetas.length}` : 'Lessons done')),
+      h('div', { class: 'stats-card', dataset: { tone: 'visited' } }, h('b', null, String(lecVisited)), h('span', null, 'Lessons visited')),
+      h('div', { class: 'stats-card', dataset: { tone: 'done' } }, h('b', null, String(secDone)), h('span', null, 'Sections done')),
+      h('div', { class: 'stats-card', dataset: { tone: 'visited' } }, h('b', null, String(secVisitedOnly)), h('span', null, 'Sections visited')),
+      h('div', { class: 'stats-card' }, h('b', null, String(totalActions)), h('span', null, 'Tracked actions')),
+      h('div', { class: 'stats-card' }, h('b', null, String(papersOpened)), h('span', null, 'Papers opened')));
+
+    const body = h('div', { class: 'dlg-body', style: 'display:grid;gap:14px' }, kpi);
+
+    if (hasCourse && S.lecture && steps().length) {
+      const allSegs = steps();
+      const dCount = allSegs.filter((s) => isDone(s.segment_id)).length;
+      const vOnlyCount = allSegs.filter((s) => !isDone(s.segment_id) && isVisited(s.segment_id)).length;
+      const dPct = (dCount / allSegs.length) * 100;
+      const vPct = (vOnlyCount / allSegs.length) * 100;
+      add(body, h('section', { style: 'display:grid;gap:8px' },
+        h('div', { class: 'row' },
+          h('h3', { style: 'font-size:13px;font-weight:600' }, `Current lesson · ${S.lectureId}`),
+          h('span', { class: 'muted small' }, `${dCount} done · ${vOnlyCount} visited · ${allSegs.length} total`),
+          h('span', { class: 'spacer' }),
+          h('span', { class: 'small kbd-time muted' }, formatDuration(S.lecture.time_spent_s || 0))),
+        h('div', { class: 'progress-bar-track', 'aria-hidden': 'true' },
+          dPct > 0 ? h('div', { class: 'progress-bar-fill-done', style: `width:${dPct.toFixed(1)}%` }) : null,
+          vPct > 0 ? h('div', { class: 'progress-bar-fill-visited', style: `width:${vPct.toFixed(1)}%` }) : null),
+        h('div', { class: 'stats-sec-list' }, allSegs.map((seg, i) => {
+          const st = segmentStatus(seg.segment_id);
+          const tS = S.lecture.segment_time_s ? (S.lecture.segment_time_s[seg.segment_id] || 0) : 0;
+          return h('button', {
+            type: 'button', class: 'stats-sec-row', dataset: { status: st },
+            onclick: () => { dlg.close(); setLayout('lecture'); goStep(seg.segment_id); },
+          },
+          st === 'done' ? icon('check', 'ol-check') : st === 'visited' ? h('span', { class: 'ol-visited', 'aria-hidden': 'true' }) : h('span', { class: 'muted small mono' }, '·'),
+          h('span', null, `${i + 1}. ${stepDisplayTitle(seg)}`),
+          tS >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(tS)) : h('span', { class: 'muted small' }, '—'),
+          st === 'done'
+            ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, 'Done')
+            : st === 'visited'
+              ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, 'Visited')
+              : h('span', { class: 'badge', dataset: { sev: 'quiet' } }, 'New'));
+        }))));
+    }
+
+    if (hasCourse && roadMetas.length) {
+      add(body, h('section', { style: 'display:grid;gap:6px' },
+        h('h3', { style: 'font-size:13px;font-weight:600' }, 'All lessons'),
+        h('div', { class: 'stats-sec-list' }, roadMetas.map(({ meta, info }) => h('button', {
+          type: 'button', class: 'stats-sec-row', dataset: { progress: info.state },
+          onclick: () => { dlg.close(); studyLecture(meta.lecture_id); },
+        },
+        info.state === 'completed' ? icon('check', 'ol-check') : info.state === 'visited' ? h('span', { class: 'ol-visited', 'aria-hidden': 'true' }) : h('span', { class: 'muted small mono' }, '·'),
+        h('span', null, `${meta.lecture_id} · ${lectureName(meta)}`),
+        info.time_spent_s >= 1 ? h('span', { class: 'muted small kbd-time' }, formatDuration(info.time_spent_s)) : h('span', { class: 'muted small' }, '—'),
+        info.state === 'completed'
+          ? h('span', { class: 'status-pill', dataset: { status: 'done' } }, 'Done')
+          : info.state === 'visited'
+            ? h('span', { class: 'status-pill', dataset: { status: 'visited' } }, info.total ? `${info.done}/${info.total}` : 'Visited')
+            : h('span', { class: 'badge', dataset: { sev: 'quiet' } }, 'Unvisited'))))));
+    }
+
+    const catSet = filter === 'all' ? null : ACTION_CAT_MAP[filter];
+    const shownActions = actions.filter((a) => !catSet || catSet.has(a.type));
+    const filterPills = [['all', 'All'], ['lessons', 'Lessons'], ['checks', 'Checks & Labs'], ['papers', 'Papers'], ['notes', 'Notes & Tutor']].map(([id, label]) =>
+      h('button', {
+        type: 'button', class: filter === id ? 'btn btn-small btn-primary' : 'btn btn-small',
+        dataset: { fk: `stats-filter-${id}` },
+        onclick: () => { S.activity.filter = id; renderStatsDialog(); },
+      }, label));
+
+    add(body, h('section', { style: 'display:grid;gap:8px' },
+      h('div', { class: 'row' },
+        h('h3', { style: 'font-size:13px;font-weight:600' }, `Recent activity (${shownActions.length})`),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: async () => { await loadActivityStats({ limit: 100 }); renderStatsDialog(); } }, 'Refresh')),
+      h('div', { class: 'activity-filters' }, filterPills),
+      S.activity.loading && !actions.length
+        ? h('p', { class: 'muted small' }, 'Loading activity…')
+        : shownActions.length
+          ? h('div', { class: 'activity-list', id: 'stats-activity-list' }, shownActions.slice(0, 60).map((a) =>
+            h('div', { class: 'activity-row', dataset: { type: a.type } },
+              h('span', { class: 'badge', dataset: { sev: ACTION_SEV[a.type] || 'quiet' } }, ACTION_LABEL[a.type] || a.type),
+              h('span', { class: 'activity-label' }, a.label || [a.lecture_id, a.segment_id, a.paper_id].filter(Boolean).join(' · ') || a.type),
+              h('span', { class: 'activity-time', title: a.timestamp || '' }, formatActionTime(a.timestamp)))))
+          : h('p', { class: 'muted small' }, 'No tracked actions in this category yet. Visit a section, complete a check, or open a paper to start tracking.')));
+
+    add(clear(dlg), h('div', { class: 'dlg' },
+      h('div', { class: 'dlg-head' },
+        h('h2', { id: 'stats-dialog-title' }, 'Study Stats & Activity'),
+        h('button', { type: 'button', class: 'btn btn-small', onclick: () => dlg.close() }, 'Close')),
+      body));
+  }
+
   $('tutor-chat-button').addEventListener('click', () => requestSplit(tutorId() || (sc && sc.conversationId) || null));
+  if ($('stats-btn')) $('stats-btn').addEventListener('click', () => openStatsDialog());
   if ($('notes-btn')) $('notes-btn').addEventListener('click', () => openNotesDrawer());
   if ($('open-companion')) $('open-companion').addEventListener('click', openCompanion);
   if ($('settings-btn')) $('settings-btn').addEventListener('click', () => openSettings('repos'));
@@ -8728,7 +9422,8 @@
       const bootErr = $('boot-error-card');
       if (bootErr) bootErr.remove();
       if (noCourseMounted()) {
-        await Promise.all([loadGaps(), loadSettings()]);
+        await Promise.all([loadGaps(), loadSettings(), loadActivityStats({ limit: 40 })]);
+        startActivityTimer();
         S.version = S.course.version || 0;
         S.stale = false;
         S.coSeen = null;
@@ -8756,7 +9451,8 @@
           id = alt;
         }
       }
-      await Promise.all([loadGaps(), loadSettings()]);
+      await Promise.all([loadGaps(), loadSettings(), loadActivityStats({ limit: 40 })]);
+      startActivityTimer();
       if (S.layout === 'gaps' && !noCourseMounted()) {
         await Promise.all([loadFsrsDue(), loadPropositions()]);
       }

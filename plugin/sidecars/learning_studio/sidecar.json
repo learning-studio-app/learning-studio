@@ -23,7 +23,16 @@
     ]
   },
   "sandbox": {
-    "allowed_http_hosts": ["export.arxiv.org", "arxiv.org", "raw.githubusercontent.com", "github.com"]
+    "allowed_http_hosts": [
+      "export.arxiv.org",
+      "arxiv.org",
+      "openreview.net",
+      "aclanthology.org",
+      "proceedings.mlr.press",
+      "proceedings.neurips.cc",
+      "raw.githubusercontent.com",
+      "github.com"
+    ]
   },
   "agent_permissions": {
     "allows_user_interactions": true,

@@ -20,6 +20,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 
+import { ActivityStore } from './activity.mjs';
 import { CatalogService } from './catalog.mjs';
 import { CourseAuthor } from './course_author.mjs';
 import { CurriculumError, loadCurriculum } from './curriculum_loader.mjs';
@@ -79,6 +80,7 @@ export class Workspace {
   #prompts = null;
   #notes = null;
   #papers = null;
+  #activity = null;
   #standalonePropositions = null;
   #artifactInboxSigs = new Map();
 
@@ -232,6 +234,7 @@ export class Workspace {
     this.#core = new LearningStudio({
       dataRoot: this.#dataRoot, seriesId: id, curriculumDir: courseDir, mediaDir,
       now: this.#now, mode: this.#mode, lock: this.#lock, bootError,
+      activity: this.activity,
       lab: {
         lab_root: root, lab_dir: root ? editable.lab_dir || null : null, course_labs_dir: labDir,
         installed_at: editable?.installed_at || null, available_labs: labFolders(root || labDir),
@@ -401,6 +404,17 @@ export class Workspace {
       });
     }
     return this.#papers;
+  }
+
+  get activity() {
+    if (!this.#activity && this.#dataRoot) {
+      this.#activity = new ActivityStore({
+        dataRoot: this.#dataRoot,
+        lock: this.#lock,
+        now: this.#now,
+      });
+    }
+    return this.#activity;
   }
 
   /** Standalone (course-independent) proposition ledger (see propositions.mjs). */

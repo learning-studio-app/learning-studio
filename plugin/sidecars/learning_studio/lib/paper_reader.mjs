@@ -354,6 +354,28 @@ function looksLikePdfUrl(raw) {
   }
 }
 
+function deriveAcademicPdfUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname;
+  if (host === 'openreview.net') {
+    const id = u.searchParams.get('id');
+    if (id && (path === '/forum' || path === '/pdf')) {
+      return `https://openreview.net/pdf?id=${encodeURIComponent(id)}`;
+    }
+  }
+  if (host === 'aclanthology.org' && /^\/[A-Za-z0-9._-]+\/?$/.test(path)) {
+    const slug = path.replace(/^\/+|\/+$/g, '');
+    if (slug && !slug.toLowerCase().endsWith('.pdf')) {
+      return `https://aclanthology.org/${slug}.pdf`;
+    }
+  }
+  return null;
+}
+
 /**
  * Validates a public-host HTTPS URL without credentials, ports, fragments,
  * control characters, or dot segments.
@@ -479,7 +501,7 @@ export async function fetchSafeBytes(url, { fetchImpl, lookupImpl = undefined, t
         credentials: 'omit',
         cache: 'no-store',
         referrerPolicy: 'no-referrer',
-        headers: { Accept: accept },
+        headers: { Accept: accept, 'User-Agent': 'LearningStudio/1.0' },
       });
       if (res.status >= 300 && res.status < 400) {
         await cancelBody(res);
@@ -1335,6 +1357,10 @@ function formatAuthorsShort(authors) {
   return `${authors[0]} et al.`;
 }
 
+const PDF_TICKET_TTL_MS = 10 * 60_000;
+const MAX_PDF_TICKETS = 64;
+const PDF_TICKET_RE = /^[0-9a-f]{48}$/;
+
 export class PaperReaderStore {
   #root;
   #lock;
@@ -1347,6 +1373,7 @@ export class PaperReaderStore {
   #maxPaperJsonBytes;
   #rev = null;
   #deleteGen = new Map();
+  #pdfTickets = new Map();
   #log;
 
   /**
@@ -1680,11 +1707,18 @@ export class PaperReaderStore {
     let pdfUrl = null;
     const pdfCandidate = rawPdfUrl ?? (fallbackUrlFromInput && looksLikePdfUrl(fallbackUrlFromInput) ? fallbackUrlFromInput : null);
     const hasExplicitPdfUrl = pdfCandidate !== undefined && pdfCandidate !== null && pdfCandidate !== '';
+    let derivedPdfUrl = null;
     if (hasExplicitPdfUrl) {
       const asArxiv = normalizeArxivId(pdfCandidate);
       pdfUrl = asArxiv ? asArxiv.pdf_url : validatePublicHttpsUrl(pdfCandidate, { allowQuery: true, code: 'invalid_url' });
     } else if (arxiv) {
       pdfUrl = arxiv.pdf_url;
+    } else {
+      const candidate = deriveAcademicPdfUrl(sourceUrl || fallbackUrlFromInput);
+      if (candidate) {
+        derivedPdfUrl = validatePublicHttpsUrl(candidate, { allowQuery: true, code: 'invalid_url' });
+        pdfUrl = derivedPdfUrl;
+      }
     }
 
     const title = validateText(field(data, 'title'), { max: 400, code: 'invalid_title', singleLine: true });
@@ -1740,7 +1774,7 @@ export class PaperReaderStore {
     const existing = this.#readPaper(paperId);
     const startGen = this.#deleteGen.get(paperId) || 0;
     const existedBefore = Boolean(existing);
-    if (!arxiv && refresh && existing?.arxiv_id) {
+    if (!arxiv && existing?.arxiv_id) {
       arxiv = normalizeArxivId(existing.arxiv_id);
     }
     const existingPdfLocal = existing ? this.#hasLocalPdf(paperId) : false;
@@ -1787,13 +1821,13 @@ export class PaperReaderStore {
       }
     }
 
-    const targetPdfUrl = pdfUrl || (fetchedMeta && fetchedMeta.pdf_url) || (arxiv ? arxiv.pdf_url : null);
+    const targetPdfUrl = pdfUrl || (fetchedMeta && fetchedMeta.pdf_url) || (arxiv ? arxiv.pdf_url : null) || existing?.pdf_url || null;
     const skipAutoPdf = fetchStatus.reason === 'sandbox_network_blocked' ||
       (fetchPdfExplicit !== true && (fetchStatus.reason === 'timeout' || fetchStatus.reason === 'network_unavailable'));
     const hasArxivInput = Boolean(arxiv && rawArxivInput !== undefined && rawArxivInput !== null && rawArxivInput !== '');
     const shouldFetchPdf = Boolean(
       targetPdfUrl && !existingPdfLocal && fetchRemote && !skipAutoPdf &&
-      (fetchPdfExplicit === true || (fetchPdfExplicit === null && (shouldFetchArxiv || hasExplicitPdfUrl || hasArxivInput))),
+      (fetchPdfExplicit === true || (fetchPdfExplicit === null && (shouldFetchArxiv || hasExplicitPdfUrl || hasArxivInput || Boolean(derivedPdfUrl)))),
     );
 
     if (shouldFetchPdf) {
@@ -2022,7 +2056,47 @@ export class PaperReaderStore {
     }
     this.#writePdf(paper.paper_id, buf);
     this.#writePaper(updated, 'paper updated');
+    this.revokePdfTickets(paper.paper_id);
     return { ok: true, paper: clone(updated), pdf_bytes: buf.length, pdf_sha256: digest };
+  }
+
+  /** Issues a short-lived, single-paper ticket for local iframe/browser PDF viewing. */
+  issuePdfTicket(data) {
+    strictKeys(data, GET_KEYS);
+    const paperId = validatePaperId(field(data, 'paper_id'));
+    if (!this.#hasLocalPdf(paperId)) throw new ApiError(404, 'pdf_not_found');
+    const now = this.#now();
+    for (const [k, v] of this.#pdfTickets) {
+      if (!v || v.expires_at <= now) this.#pdfTickets.delete(k);
+    }
+    while (this.#pdfTickets.size >= MAX_PDF_TICKETS) {
+      const oldest = this.#pdfTickets.keys().next().value;
+      if (oldest === undefined) break;
+      this.#pdfTickets.delete(oldest);
+    }
+    const ticket = randomBytes(24).toString('hex');
+    const expiresAt = now + PDF_TICKET_TTL_MS;
+    this.#pdfTickets.set(ticket, { paper_id: paperId, expires_at: expiresAt });
+    return { ok: true, ticket, paper_id: paperId, expires_at: expiresAt };
+  }
+
+  /** Resolves a valid PDF view ticket to the cached PDF buffer, or `null`. */
+  resolvePdfTicket(ticket) {
+    if (typeof ticket !== 'string' || !PDF_TICKET_RE.test(ticket)) return null;
+    const entry = this.#pdfTickets.get(ticket);
+    if (!entry) return null;
+    if (entry.expires_at <= this.#now()) {
+      this.#pdfTickets.delete(ticket);
+      return null;
+    }
+    return this.readPdf({ paper_id: entry.paper_id });
+  }
+
+  /** Revokes all active PDF view tickets for `paperId`. */
+  revokePdfTickets(paperId) {
+    for (const [k, v] of this.#pdfTickets) {
+      if (v && v.paper_id === paperId) this.#pdfTickets.delete(k);
+    }
   }
 
   /**
@@ -2345,6 +2419,7 @@ export class PaperReaderStore {
     if (pdfSt) {
       try { unlinkSync(pdfFile); pdfDeleted = true; } catch (e) { if (e?.code !== 'ENOENT') throw e; }
     }
+    this.revokePdfTickets(paperId);
     this.bumpRevision();
     if (removedRepoPaths.length) this.#notify(removedRepoPaths, 'paper deleted');
     return { ok: true, deleted: true, paper_id: paperId, pdf_deleted: pdfDeleted };
@@ -2364,6 +2439,7 @@ export class PaperReaderStore {
       if (e?.code === 'ENOENT') throw new ApiError(404, 'pdf_not_found');
       throw e;
     }
+    this.revokePdfTickets(paperId);
     let updated = null;
     try {
       const paper = this.#readPaper(paperId);
