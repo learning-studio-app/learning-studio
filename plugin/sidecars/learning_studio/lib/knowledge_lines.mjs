@@ -23,7 +23,8 @@ export function timeWords(days) {
 
 /** The text of a line. `names` gives the topic, subject and lesson it speaks of. */
 export function lineText(line, { topic = '', area = '', lesson = '' }) {
-  const time = line.days === null || line.days === undefined ? null : timeWords(line.days);
+  // Under a day away is not mentioned.
+  const time = line.days ? timeWords(line.days) : null;
   const { date = '', minutes, count, of } = line;
   const declared = DECLARED[line.declared] || 'you could teach';
   const after = time ? ` after ${time}` : '';

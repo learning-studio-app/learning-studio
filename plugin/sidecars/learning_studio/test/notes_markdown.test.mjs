@@ -86,3 +86,12 @@ test('notes written in the app are read, and new notes keep every field', (t) =>
   const [anchor] = core.readAnchors('fixture-series').items;
   assert.equal(anchor.anchorId, `A-${made.note_id.toLowerCase()}`);
 });
+
+test('a new note reads the clock once', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'ls-md-clock-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let at = Date.parse('2027-01-01T09:00:00.000Z');
+  const store = new NotesStore({ dataRoot: root, now: () => at++ });
+  const { note } = store.create({ title: 't', body_md: 'b' });
+  assert.deepEqual(store.get(note.note_id), note);
+});

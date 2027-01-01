@@ -46,7 +46,7 @@ Run from the plugin repository root (`plugin/`):
 #    notes & paper reader, UI contract, HTTP API, and real Sidecar SDK integration
 #    when SIDECAR_SDK_REGISTER is set).
 cd sidecars/learning_studio
-node test/run_all.mjs          # or: node --test test/
+node test/run_all.mjs          # or: npm test
 
 # 1b. Stdio MCP server round-trip tests (from repository root).
 node core/mcp/server.test.mjs

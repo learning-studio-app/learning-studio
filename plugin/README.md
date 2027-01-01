@@ -464,7 +464,7 @@ Pure Node.js ESM with built-in modules only. Tests:
 
 ```shell
 cd sidecars/learning_studio
-node test/run_all.mjs        # or: node --test test/
+node test/run_all.mjs        # or: npm test
 ```
 
 `run_all.mjs` exists because some Node builds cannot discover files for

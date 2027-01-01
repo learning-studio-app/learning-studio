@@ -43,10 +43,10 @@ function coreOn(root = tempDir()) {
   return core;
 }
 
-function boot() {
+function boot(now) {
   const dataRoot = tempDir();
   const w = new Workspace({
-    dataRoot, mode: 'test', bundle: { seriesId: 'fixture-series', curriculumDir: CURRICULUM, mediaDir: null, labsDir: null },
+    dataRoot, mode: 'test', ...(now ? { now } : {}), bundle: { seriesId: 'fixture-series', curriculumDir: CURRICULUM, mediaDir: null, labsDir: null },
   });
   open.push(w);
   return { w, k: w.knowledge, dataRoot, repo: join(dataRoot, 'learner_repo') };
@@ -310,4 +310,93 @@ test('paused says nothing about the learner', { skip }, () => {
   assert.deepEqual(k.lines({ moment: 'opening' }), { paused: true, lines: [] });
   assert.equal(k.context({}).context, undefined);
   assert.equal(k.refreshers({}).before_next.length, 0);
+});
+
+test('a lecture check is not asked as a teacher check before the course has its answer', { skip }, () => {
+  const { w, k } = boot();
+  k.overview({});
+  const { curriculum } = w.studio();
+  const [quiz] = curriculum.lecture('L01').quizzes;
+  const topics = k.overview({}).not_started.map((t) => t.topic_id);
+  const asks = () => topics.filter((topic_id) => {
+    try {
+      k.answerCheck({ quiz_id: quiz.quiz_id, topic_id, answer_index: 0, lecture_id: 'L01' });
+      return true;
+    } catch (e) {
+      assert.equal(e.code, 'unknown_quiz');
+      return false;
+    }
+  });
+  assert.deepEqual(asks(), []);
+  missSurely(w);
+  assert.ok(asks().length);
+});
+
+test('a check is offered first only with an unanswered check to give', { skip }, () => {
+  const { w, k } = boot();
+  k.overview({});
+  const { curriculum } = w.studio();
+  k.declare({ area_id: 'autodiff', level: 'fluent', lecture_id: 'L01' });
+  const plan = () => k.lines({ moment: 'step', lecture_id: 'L01', segment_id: 'L01.S05' });
+  const first = plan();
+  assert.equal(first.check_first, true);
+  assert.equal(first.check.quiz_id, curriculum.lecture('L01').quizzes[0].quiz_id);
+  assert.equal('answer_index' in first.check, false);
+  missSurely(w);
+  const after = plan();
+  assert.ok(after.check?.quiz_id !== first.check.quiz_id);
+  assert.equal(after.check_first, Boolean(after.check));
+  if (!after.check) assert.ok(!after.lines.some((l) => l.id === 'S1'));
+});
+
+test('erasing takes the teacher\'s belief lines out of conversations and says so', { skip }, () => {
+  const { w, k, repo } = boot();
+  k.overview({});
+  const dir = join(repo, 'conversations', 'fixture-series');
+  mkdirSync(dir, { recursive: true });
+  const line = (kind) => `${JSON.stringify({ msg_id: kind, ts: '2020-01-01T00:00:00Z', kind })}\n`;
+  writeFileSync(join(dir, 'L01.jsonl'), line('ask') + line('belief'));
+  const res = k.erase({ everything: true });
+  assert.equal(readFileSync(join(dir, 'L01.jsonl'), 'utf8'), line('ask'));
+  assert.match(res.history_note, /past conversations/);
+});
+
+test('subjects are never named by their ids', { skip }, () => {
+  const { w, k } = boot();
+  k.declare({ area_id: 'autodiff', level: 'some', lecture_id: 'L01' });
+  missSurely(w);
+  for (const subject of k.overview({}).subjects) assert.notEqual(subject.title, subject.area_id);
+});
+
+test('asking again gives a different check, and a refresher run leaves the verdict to its end', { skip }, () => {
+  const run = (refresher) => {
+    let clock = Date.parse('2027-01-01T09:00:00.000Z');
+    const { w, k, dataRoot } = boot(() => clock);
+    k.overview({});
+    const topic_id = 'autodiff.vjp_reverse_mode';
+    const graph = w.studio().curriculum.graph;
+    const pops = graph.get(topic_id).remedial_pop_questions;
+    const answer = (quiz, correct, more = {}) => {
+      const key = graph.remedialQuestion(quiz.quiz_id)?.question ||
+        w.studio().curriculum.quizKey('L01', quiz.quiz_id);
+      const answer_index = correct ? key.answer_index : (key.answer_index + 1) % key.choices.length;
+      return k.answerCheck({ quiz_id: quiz.quiz_id, topic_id, answer_index, lecture_id: 'L01', ...more });
+    };
+    // Right on later days until it is strong, then a long break and a miss.
+    for (const days of [2, 5, 12, 30, 60]) {
+      clock += days * 86_400_000;
+      answer(pops[0], true);
+    }
+    clock += 900 * 86_400_000;
+    k.refreshers({});
+    const waiting = events(dataRoot).find((e) => e.refresher && e.topicIds[0] === topic_id);
+    assert.ok(waiting, 'a refresher waits');
+    return { first: answer(pops[0], false, refresher ? { refresher_id: waiting.refresher.refresherId } : {}), quiz: pops[0] };
+  };
+  const alone = run(false);
+  assert.equal(alone.first.ask_again, true);
+  assert.notEqual(alone.first.again.quiz_id, alone.quiz.quiz_id);
+  const inRun = run(true);
+  assert.equal(inRun.first.ask_again, false);
+  assert.ok(!inRun.first.lines.some((l) => l.id.startsWith('V')));
 });

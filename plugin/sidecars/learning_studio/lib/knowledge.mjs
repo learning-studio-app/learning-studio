@@ -34,7 +34,9 @@ const CONFIDENCE = Object.freeze({ low: 'CONFIDENCE_LOW', medium: 'CONFIDENCE_ME
 const NUDGE_KINDS = ['default', 'feedback', 'check_certainty', 'plan', 'fewer_choices', 'what_it_buys'];
 const RESPONSES = ['taken', 'declined', 'ignored'];
 const ERASED_NOTE = 'Erased from the current files. Your answers and progress stay in the course records, ' +
-  'and earlier copies remain in the learner repository\'s Git history.';
+  'and earlier copies remain in the learner repository\'s Git history. ' +
+  'The teacher\'s lines in past conversations that said what it had worked out about you are removed too; ' +
+  'your messages and the lesson talk stay.';
 const LOCAL_ZONE = () => Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 
 const sha = (text, n = 16) => createHash('sha256').update(text).digest('hex').slice(0, n);
@@ -451,12 +453,17 @@ export class Knowledge {
     };
   }
 
+  /** The course's title for a subject, else the core's name for it; never the id. */
+  #subject(areaId, titles = this.#areaTitles()) {
+    return areaId ? this.#core.subjectName(areaId, titles.get(areaId)) : '';
+  }
+
   #names(lesson) {
     const topics = new Map(this.#readTopics().map((t) => [t.topicId, t]));
     const areas = this.#areaTitles();
     return {
       topic: (id) => topics.get(id)?.name || id || '',
-      area: (id) => areas.get(id) || id || '',
+      area: (id) => this.#subject(id, areas),
       lesson: lesson?.lectureId || '',
       concept: (id) => {
         const link = topics.get(id)?.concepts?.find((c) => c.confirmed && c.courseId === lesson?.series);
@@ -517,7 +524,36 @@ export class Knowledge {
     return found;
   }
 
-  /** The checks on a topic in the core's order: pop questions and the course's checks so far. Never with keys. */
+  /** The course's record of a lecture's checks. */
+  #answered(series, lectureId) {
+    const state = this.#json(`learner_repo/state/${series}/learner_state.json`);
+    const quizzes = state.lecture_progress?.[lectureId]?.quizzes || {};
+    return (quizId) => Boolean(own(quizzes, quizId) && quizzes[quizId].attempts);
+  }
+
+  /**
+   * The check to try before a step is explained: the first of the next step that
+   * has checks, if not yet answered. Never past a step with a prediction.
+   */
+  #firstCheck({ series, lecture, segment, lectureId }) {
+    const from = lecture.segments.indexOf(segment);
+    if (from < 0) return null;
+    for (const s of lecture.segments.slice(from)) {
+      if (s.prediction) return null;
+      const quizzes = (s.content?.quiz_ids || []).map((id) => lecture.quizzes.find((q) => q.quiz_id === id)).filter(Boolean);
+      if (!quizzes.length) continue;
+      const answered = this.#answered(series, lectureId);
+      const q = quizzes.find((x) => !answered(x.quiz_id));
+      return q ? { quiz_id: q.quiz_id, type: q.type, prompt: q.prompt, ...(q.choices ? { choices: q.choices } : {}) } : null;
+    }
+    return null;
+  }
+
+  /**
+   * The checks on a topic in the core's order: pop questions, and the course's
+   * checks the learner has already answered. An unanswered one belongs to its
+   * lecture: asked here, its key would show before an attempt. Never with keys.
+   */
   #checks(lesson, topicId) {
     const concept = this.#names(lesson).concept(topicId);
     if (!concept) return [];
@@ -526,8 +562,9 @@ export class Knowledge {
     const found = new Map();
     for (const q of concept.remedial_pop_questions) found.set(q.quiz_id, q);
     for (const id of curriculum.lectureIds.slice(0, until + 1)) {
+      const answered = this.#answered(lesson.series, id);
       for (const q of curriculum.lecture(id).quizzes) {
-        if (q.concept_ids.includes(concept.concept_id)) found.set(q.quiz_id, q);
+        if (q.concept_ids.includes(concept.concept_id) && answered(q.quiz_id)) found.set(q.quiz_id, q);
       }
     }
     const mcq = [...found.values()].filter((q) => q.type !== 'numeric');
@@ -547,12 +584,12 @@ export class Knowledge {
   }
 
   /** R30.6: brings the pages of an answer's topics up to date, with the edits the core asks for. */
-  #keepPages(series, event, refresherLine = null, topicIds = event?.topicIds || []) {
+  #keepPages(series, event, refresherLine = null, topicIds = event?.topicIds || [], moreChecks = false) {
     try {
       const lesson = this.#lesson(event.context.lectureId);
       if (lesson.series !== series) return;
       const line = refresherLine || (event.answer
-        ? this.#core.teach.afterAnswer({ ...lesson.moment, answerEventId: event.eventId }).line : null);
+        ? this.#core.teach.afterAnswer({ ...lesson.moment, answerEventId: event.eventId, moreChecks }).line : null);
       for (const topicId of topicIds) {
         const changes = this.#core.teach.pageChanges({ ...lesson.moment, topicId, line });
         if (!changes.length) continue;
@@ -642,17 +679,23 @@ export class Knowledge {
         return { paused: false, lines, refresher: card(plan.refresher), fluency: plan.fluency ? say(plan.fluency) : null };
       }
       if (moment === 'step') {
-        const plan = teach.step({ ...lesson.moment, stepTopics: lesson.stepTopics });
+        const found = this.#firstCheck(lesson);
+        const plan = teach.step({ ...lesson.moment, stepTopics: lesson.stepTopics, hasCheck: Boolean(found) });
         const returnCheck = ask(plan.returnCheck);
         const oneMore = ask(plan.oneMoreCheck);
+        const check = plan.checkFirst ? found : null;
         // A line that offers something is said only with the thing to offer.
         const offered = !(plan.line?.id === 'S3' && !oneMore) && !(plan.line?.id === 'S4' && !returnCheck);
-        const before = plan.beforeThis && names.concept(plan.beforeThis);
+        const lines = plan.line && offered ? [say(plan.line)] : [];
+        // One line a message: "Before this:" waits when another is said.
+        const before = !lines.length && plan.beforeThis && names.concept(plan.beforeThis);
+        if (before) this.#tell({ id: 'BeforeThis', topicId: plan.beforeThis }, lesson.at, names);
         return {
           paused: false,
-          lines: plan.line && offered ? [say(plan.line)] : [],
+          lines,
           depth: LEVEL_NAMES[plan.depth] || 'unsaid',
-          check_first: plan.checkFirst,
+          check_first: Boolean(check),
+          check,
           return_check: returnCheck,
           one_more_check: oneMore,
           before_this: before ? { topic_id: plan.beforeThis, title: before.title, body_md: before.remedial_bridge_summary } : null,
@@ -700,9 +743,15 @@ export class Knowledge {
     return Object.values(cards).filter((c) => Date.parse(c.due_at) <= this.#now()).length;
   }
 
-  #afterAnswer(lesson, event, triedFirst) {
+  /** `moreChecks`: others of the same run follow, and the verdict is said when it closes. */
+  #afterAnswer(lesson, event, triedFirst, moreChecks = false) {
     const names = this.#names(lesson);
-    const note = this.#core.teach.afterAnswer({ ...lesson.moment, answerEventId: event.eventId, triedFirst });
+    const note = this.#core.teach.afterAnswer({
+      ...lesson.moment, answerEventId: event.eventId, triedFirst, moreChecks,
+    });
+    // Asking again means another check, never the one just answered.
+    const again = note.askAgain ? (event.topicIds || [])
+      .flatMap((t) => this.#checks(lesson, t)).find((q) => q.quiz_id !== event.answer.checkId) : null;
     const lines = note.line ? [this.#tell(note.line, lesson.at, names)] : [];
     const bridge = note.showBridge
       ? (event.topicIds || []).map((t) => names.concept(t)?.remedial_bridge_summary).find(Boolean) : null;
@@ -711,7 +760,8 @@ export class Knowledge {
       fold_explanation: note.foldExplanation,
       drop_one_more_check: note.dropOneMoreCheck,
       bridge_md: bridge || null,
-      ask_again: note.askAgain,
+      ask_again: Boolean(again),
+      ...(again ? { again } : {}),
     };
   }
 
@@ -720,7 +770,10 @@ export class Knowledge {
    * recorded for the teacher only; the course's records are not touched.
    */
   answerCheck(data = {}) {
-    return this.#run(data, ['lecture_id', 'segment_id', 'quiz_id', 'topic_id', 'answer_index', 'confidence'], ['quiz_id', 'topic_id'], () => {
+    const allowed = ['lecture_id', 'segment_id', 'quiz_id', 'topic_id', 'answer_index', 'confidence', 'refresher_id'];
+    return this.#run(data, allowed, ['quiz_id', 'topic_id'], () => {
+      const run = Boolean(data.refresher_id);
+      if (run) this.#refresherById(data.refresher_id);
       const lesson = this.#lesson(data.lecture_id, data.segment_id);
       const check = this.#checks(lesson, data.topic_id).find((q) => q.quiz_id === data.quiz_id);
       if (!check) throw new ApiError(404, 'unknown_quiz');
@@ -740,16 +793,17 @@ export class Knowledge {
           correct,
           ...(data.confidence ? { confidence: CONFIDENCE[data.confidence] } : {}),
           attempt: before + 1,
-          // The bridge a run opens with does not make its checks warm.
-          cued: false,
+          // The bridge a run opens with does not make its checks warm; the same
+          // check again that day is, since its answer was shown.
+          cued: before > 0,
           ...(typeof guess === 'number' ? { expectedRecall: guess } : {}),
         },
       }, lesson.at, [data.topic_id]);
       const out = { correct, correct_index: key.answer_index, explanation: key.explanation || '' };
       if (lesson.paused) return { ...out, lines: [] };
       this.#propose(lesson);
-      Object.assign(out, this.#afterAnswer(lesson, event, false));
-      this.#keepPages(lesson.series, event);
+      Object.assign(out, this.#afterAnswer(lesson, event, false, run));
+      this.#keepPages(lesson.series, event, null, event.topicIds, run);
       return out;
     });
   }
@@ -930,7 +984,7 @@ export class Knowledge {
           const area = beliefs.areas.find((a) => a.areaId === areaId);
           return {
             area_id: areaId,
-            title: titles.get(areaId) || areaId,
+            title: this.#subject(areaId, titles),
             declared: LEVEL_NAMES[area?.declared] || 'unsaid',
             shown: LEVEL_NAMES[area?.shown] || 'unsaid',
             shown_reason: area ? shownReason(area) : null,
@@ -960,7 +1014,7 @@ export class Knowledge {
       prediction: () => event.prediction.text,
       help: () => event.help.kind,
       exercise: () => event.exercise.status,
-      declared: () => event.declared.areaId,
+      declared: () => this.#subject(event.declared.areaId),
       correction: () => event.correction.claim,
     }[kind];
     return {
@@ -1065,7 +1119,7 @@ export class Knowledge {
     return {
       topic_id: topicId,
       title,
-      area_title: topic ? this.#areaTitles().get(topic.areaId) || topic.areaId || '' : '',
+      area_title: topic ? this.#subject(topic.areaId) : '',
       courses: this.#courseTitles(topic),
       state_words: about ? '' : row?.state_words || 'new here',
       mix_up: row?.mix_up || false,

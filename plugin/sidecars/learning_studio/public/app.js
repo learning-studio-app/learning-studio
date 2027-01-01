@@ -1490,7 +1490,7 @@
   async function eraseTopic() {
     const id = Y.id;
     const title = Y.page.title;
-    if (!window.confirm(`Erase ${title}? Your answers on it, what I worked out and its page all go. Your notes and highlights stay. Your place in the course doesn\u2019t change. If you keep your learning in Git, older versions there still hold it.`)) return;
+    if (!window.confirm(`Erase ${title}? Your answers on it, what I worked out and its page all go, and so do my lines about it in our past conversations. Your notes and highlights stay. Your place in the course doesn\u2019t change. If you keep your learning in Git, older versions there still hold it.`)) return;
     const res = await topicsWrite('erase', { topic_id: id }, 'The topic could not be erased.');
     if (res) await erased(`Erased ${title}.`, res);
   }
@@ -1501,7 +1501,7 @@
       if (res) await erased('Erased everything I knew about you.', res);
     }, 'btn-danger', { disabled: true });
     topicsSheet('Erase everything my teacher knows', [
-      h('div', null, h('h3', null, 'What goes'), h('p', null, 'Every record of what you answered, asked and told me, and all topic pages.')),
+      h('div', null, h('h3', null, 'What goes'), h('p', null, 'Every record of what you answered, asked and told me, all topic pages, and what I said about you in our past conversations. Your own messages and the lesson talk stay.')),
       h('div', null, h('h3', null, 'What stays'), h('p', null, 'Your place in each course and your review dates. Your notes, highlights and handwriting. Use Reset progress or delete notes separately.')),
       h('p', null, 'If you keep your learning in Git, older versions there still hold what is erased.'),
       h('div', { class: 'field' }, h('input', {

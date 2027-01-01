@@ -62,6 +62,10 @@ refresher's `checks`) is asked like any check, then recorded with
 `ls_answer_check`, which returns the lines and bridge to show. Where an answer
 says `paused: true`, teach as the rest of this skill says and nothing more.
 
+- **Start of a session.** Once, after your first `get_next_step` and before
+  `opening`: moment `today`. Put its lines first in the reply. A `refresher` is
+  offered with "do it now, later, or don't suggest it". A message carries one
+  line: if `today` gave one, don't ask `opening` this time.
 - **Opening a lesson.** After `get_next_step` and before your opening reply:
   `ls_get_learner_context`, then moment `opening`. Put its lines in the reply.
   A `refresher` is offered with "do it now, later, or don't suggest it". A
@@ -70,18 +74,20 @@ says `paused: true`, teach as the rest of this skill says and nothing more.
   (`new`, `some`, `working`, `fluent`, `unsaid`) and say the returned line. In
   the same reply ask at most one of these two.
 - **Each step.** Moment `step` before you show it, and `ls_get_learner_context`
-  for it. With `check_first`, offer the step's check before the explanation.
+  for it. With `check_first`, offer `check` before the explanation; it is a
+  course check, so record the answer with `submit_quiz_answer`.
   Ask `return_check` before the step (they may skip it) and `one_more_check`
   before moving on. `before_this` is a short reminder to show first.
 - **A check.** When they answer with high confidence, moment `before_reveal`
   before `submit_quiz_answer`; a line there is a question, so wait for the
   reply. After `submit_quiz_answer`, moment `after_answer` (`tried_first` if the
   check came before the explanation). `fold_explanation`: offer the explanation
-  instead of showing it. `bridge_md`: show it. `ask_again`: ask the same check
-  once more after it.
+  instead of showing it. `bridge_md`: show it. `ask_again`: then ask the check
+  in `again`, a different one.
 - **Lost.** Moment `lost_me`: start with the kind of help it names.
 - **Refreshers.** "Do it now": moment `refresher`, its bridge, its checks one at
-  a time, then `ls_refresher` with `done` and say its line. "Later" and "don't
+  a time (pass `refresher_id` to `ls_answer_check`; the verdict comes at the
+  end), then `ls_refresher` with `done` and say its line. "Later" and "don't
   suggest it" are `later` and `dismiss`.
 - **Replies to a line.** If they ask to keep having it explained,
   `ls_declare_fluency` with `keep_explaining`.

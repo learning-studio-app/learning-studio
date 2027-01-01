@@ -277,7 +277,8 @@ export class MarkdownNotes {
 
   /** Writes a new note: the file, its anchor, and that it was taken. */
   create(record) {
-    const now = this.#now();
+    // The clock was read once, for the record.
+    const now = Date.parse(record.created_at);
     const offset = -new Date(now).getTimezoneOffset();
     const when = { created: new Date(now).toISOString(), utcOffsetMinutes: offset };
     const own = extras(record, this.#anchorFor(record, '', when).anchor, record.scope);
