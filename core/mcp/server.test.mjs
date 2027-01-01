@@ -973,6 +973,13 @@ test('MCP lesson tools: next step, grading, progress and key redaction on both d
   const quiz = await call(writer, 'get_next_step', {});
   assert.equal(quiz.segment.segment_id, 'L01.S07');
   assert.equal(quiz.minutes_left, lab.minutes_left - lab.segment.duration_min);
+  assert.deepEqual(quiz.open_exercises, [{ segment_id: 'L01.S06', step: 6, title: lab.segment.exercise.title }]);
+
+  // Looking at another lecture keeps the place in this one.
+  await route('/api/progress/update', { lecture_id: 'L02' });
+  assert.equal((await call(writer, 'get_next_step', {})).lecture_id, 'L02');
+  assert.equal((await call(writer, 'get_next_step', { lecture_id: 'L01' })).segment.segment_id, 'L01.S07');
+  await call(writer, 'update_progress', { lecture_id: 'L01', segment_id: 'L01.S07' });
   assert.equal((await route('/api/lecture', { lecture_id: 'L01' })).segments_done.includes('L01.S06'), false);
   assert.ok(quiz.segment.quizzes.length >= 2 && quiz.segment.quizzes.every((q) => q.attempted === false));
   assert.deepEqual(keyPaths(quiz), []);

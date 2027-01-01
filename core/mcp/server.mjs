@@ -232,7 +232,10 @@ async function nextStep(args, read) {
   const visited = new Set(lecture.segments_visited || []);
   // A step the learner saw and then moved beyond (an open lab, a skip) does not
   // hold the lesson: it stays not done, and the recorded place wins.
-  const place = current.lecture_id === lectureId ? segments.findIndex((s) => s.segment_id === current.segment_id) : -1;
+  // There is one recorded place; in any other lecture it is the furthest step seen.
+  const place = current.lecture_id === lectureId
+    ? segments.findIndex((s) => s.segment_id === current.segment_id)
+    : segments.findLastIndex((s) => visited.has(s.segment_id));
   const open = (s, i) => !done.has(s.segment_id) && !(i < place && visited.has(s.segment_id));
   const index = segments.findIndex(open);
   const segment = index < 0 ? null : stepView(lecture, segments[index]);
@@ -241,6 +244,13 @@ async function nextStep(args, read) {
   const anchor = roadmap.findIndex((l) => l.lecture_id === (lecture.is_supplemental ? lecture.anchor_lecture_id : lectureId));
   const next = anchor < 0 ? null : roadmap[anchor + (lecture.is_supplemental && lecture.position !== 'after' ? 0 : 1)];
   const review = pendingReviewStop(lecture, segments, index < 0 ? null : index);
+  const openExercises = segments
+    .filter((s, i) => s.kind === 'exercise' && i !== index && visited.has(s.segment_id) && !done.has(s.segment_id))
+    .map((s) => ({
+      segment_id: s.segment_id,
+      step: segments.indexOf(s) + 1,
+      title: (lecture.base.exercises || []).find((e) => e.exercise_id === s.content?.exercise_id)?.title,
+    }));
   return {
     series_id: lecture.series_id,
     lecture_id: lectureId,
@@ -250,6 +260,7 @@ async function nextStep(args, read) {
     position: { index: index < 0 ? null : index + 1, of: segments.length },
     minutes_left: index < 0 ? 0 : segments.filter((s, i) => i >= index && open(s, i)).reduce((sum, s) => sum + (s.duration_min || 0), 0),
     ...(review ? { pending_review_stop: review } : {}),
+    ...(openExercises.length ? { open_exercises: openExercises } : {}),
     due_reviews: due.total_due,
     unattempted_quiz_ids: (lecture.base?.quizzes || [])
       .filter((q) => lecture.quiz_visibility?.[q.quiz_id] !== false && !own(lecture.quiz_results, q.quiz_id))
@@ -322,7 +333,7 @@ const TOOLS = Object.freeze([
   },
   {
     name: 'get_next_step',
-    description: 'Return the next step of the lesson (the first step not done, with its checks, media or exercise), position, minutes left, any pending review stop, due review count and unanswered check IDs. Read-only; never includes answer keys.',
+    description: 'Return the next step of the lesson (the first step not done, with its checks, media or exercise), position, minutes left, any pending review stop, exercises left open, due review count and unanswered check IDs. Read-only; never includes answer keys.',
     inputSchema: {
       type: 'object',
       properties: {

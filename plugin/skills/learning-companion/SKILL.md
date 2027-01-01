@@ -49,13 +49,13 @@ status dumps. Say "step 5 of 27".
 Call `get_next_step` (with `lecture_id` if they named a lecture). It returns the
 first unfinished `segment` with its checks, media or exercise, plus `position`,
 `minutes_left`, `due_reviews`, `pending_review_stop`, `following_segment_id` and
-`next_lecture`. It is the only thing you need to teach a step.
+`next_lecture`, and `open_exercises` if labs were left for later. It is the only thing you need to teach a step.
 
 Reply in at most four sentences: where they are, about how many minutes are
 left, and one action. Do not show the step yet.
 
 - `due_reviews` above 0: offer them first in one line ("2 reviews are due.
-  Those first, or straight on?").
+  Say "review" to start with those, or "ready" to go straight on.").
 - `no_course_mounted`: say no course is mounted and offer to open the Studio
   (`launch_studio_ui`) so they can mount one.
 - `segment` is `null`: if the lecture has steps, it is finished, so suggest
@@ -89,8 +89,8 @@ the file is not on this machine.
 `prediction.prompt_md`, asking for their guess and, if they like, how sure they
 are. Send nothing else from the step yet: its notes, figure description and
 video often give the answer away. Offer `hint_md` only if they ask. Once they
-commit, show `expected_key_idea_md` and ask "had it, partly, or missed it?".
-Then give the step's material as above. Predictions are not saved, so do not say
+commit, show `expected_key_idea_md` and the step's material as above in one
+message, and ask "had it, partly, or missed it?". Their answer confirms the step. Predictions are not saved, so do not say
 you noted one.
 
 **`quiz`.** Ask the first entry of `segment.quizzes` with `attempted: false`,
@@ -112,7 +112,8 @@ answer for them or submit a guess on their behalf.
 - `quiz_retry_limit`: say that question has had its tries for now and move on.
 
 **`exercise`.** State the task (`exercise.brief_md`) and the "done when" line,
-give `starter_file` (a path in the course repository) and the test command, then
+give `starter_file` (a path in the course repository) and the test command with
+the folder to run it from (`test_command_cwd`), then
 offer: do it now, or say "next" and you carry on while it stays open. Never run
 the learner's code unless they ask.
 
@@ -137,10 +138,13 @@ If the skipped step is the last one, there is nothing to move to: close.
 1. Once you know what they are asking, `record_question` with their words, `lecture_id` and
    `segment_id` of the step on screen.
 2. Answer in chat, then make the proposal as in `learning-tutor` steps 1–4
-   (`skills/learning-tutor/SKILL.md`).
+   (`skills/learning-tutor/SKILL.md`), but leave out its closing reconnect
+   question: here the way back is step 4, and two asks leave the learner unsure
+   which to answer.
 3. Call `get_next_step`. If `pending_review_stop` is now there, say what was
-   added and that it takes `minutes` minutes, and offer it now or later.
-4. End with the way back: "Say ready when this makes sense, or ask again."
+   added and that it takes `minutes` minutes: "Now, or later?"
+4. End with one ask. If a review was added, it is the offer; otherwise it is the
+   way back: "Say ready when this makes sense, or ask again."
 
 If their words do not say which part lost them ("that lost me"), do not explain
 yet: the engine can only schedule a review for a named idea. Name the two or
@@ -163,7 +167,7 @@ Call `update_progress` without `done` on the step they are at. If they had just
 confirmed a step ("got it, stop"), mark that done first and record the place on
 the next one. Then call `get_next_step` for what is waiting, and send one
 message: the step to resume at, by number and title, and
-what is waiting (`due_reviews`, a review stop left for later, an open lab). No
+what is waiting (`due_reviews`, a review stop left for later, `open_exercises`). No
 question, no new material.
 
 ## Close
