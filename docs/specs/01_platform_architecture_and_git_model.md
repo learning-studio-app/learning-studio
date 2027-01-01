@@ -34,14 +34,16 @@ learning-studio/                      # course-free portable tarball root (~670 
   catalog_repo/                       # tarball only; exportable parent catalog repo
   assets/logo.svg
   rules/AGENTS.md                     # always-on routing rule (all 8 LEARNING_STUDIO_*_V1 markers)
-  skills/                             # 6 portable Agent Skills (byte-identical to repo-root skills/)
+  skills/                             # 8 portable Agent Skills (byte-identical to repo-root skills/)
+    learning-companion/
     learning-tutor/   course-author/   course-evolve/
-    book-to-course/   paper-reader/    study-notes/
-  mcp/server.mjs                      # zero-dep stdio MCP 2024-11-05 server (33 tools, 9 resources)
+    book-to-course/   paper-reader/    study-notes/     nudge/
+  mcp/server.mjs                      # zero-dep stdio MCP 2024-11-05 server (47 tools, 9 resources)
   sidecars/learning_studio/
     sidecar.json
     package.json                      # "type": "module", engines.node >= 22.21, zero dependencies
     main.mjs
+    vendor/core/                      # pinned learning-studio-core (scripts/vendor_core.sh)
     lib/                              # pure Node ESM modules (node:* built-ins only)
     public/                           # index.html, app.js, styles.css
     catalog/catalog.json              # offline snapshot of the parent course catalog
@@ -170,7 +172,7 @@ The host bridge does **not** expose a native-composer submit event (see [03_ux_a
       │     ├── course.overlay.json       # supplemental lesson index (when present)
       │     └── lessons/<lesson_id>.json  # standalone agent-authored supplemental lessons
       ├── notes/
-      │     └── <scope>.jsonl             # anchored notes (<series_id> or "standalone")
+      │     └── <scope>.jsonl             # older notes, still read; new ones are <year>/*.md with anchors/*.jsonl
       ├── papers/
       │     └── <paper_id>/
       │           ├── paper.json          # metadata, reading state, probes, links, code_meta
@@ -227,14 +229,15 @@ The host bridge does **not** expose a native-composer submit event (see [03_ux_a
 - **Explicit HTTPS Sync (`POST /api/repo/sync`):**
   - Never automatic. Serialized per workspace (`409 repo_busy`).
   - Requires a configured `origin` (`409 no_remote`), zero pending commits after flush (`409 commit_pending`), `HEAD` on `main` (`409 unexpected_branch`), and a clean tracked worktree (`409 dirty_worktree`).
-  - Runs `git fetch --no-recurse-submodules --no-tags origin`, then re-checks that the worktree is still clean. Checks `merge-base`; rejects non-fast-forward history (`409 diverged`) with the single exception described under *Bootstrap restore* below.
+  - Runs `git fetch --no-recurse-submodules --no-tags origin`, then re-checks that the worktree is still clean. Checks `merge-base`; fast-forwards when it can and merges the two sides when both went on (see *Merge* below).
   - Verifies every incoming change with `git diff --raw -z --no-renames HEAD <target>` against a strict allowlist of **path and file mode** before anything is applied (`isLearnerPath()` in `lib/git_repo.mjs`): `state/<series>/(learner_state.json|gap_journal.jsonl|propositions.jsonl)`, `propositions/standalone.jsonl`, `overlays/<series>/LXX.overlay.json`, `overlays/<series>/course.overlay.json`, `overlays/<series>/lessons/SUP-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{8}.json`, `notes/<scope>.jsonl` (`standalone` or valid non-reserved `series_id`), `papers/<paper_id>/paper.json`, `papers/<paper_id>/code/<filename>` (matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(py|md|txt|json|jax|ts|js)$`), `.gitmodules`, and `.gitignore` must be regular non-executable files (mode `100644`), and `courses/<series>` must be a gitlink (mode `160000`). A symbolic link (`120000`), an executable (`100755`), a `.pdf`, a `.sh`, or any other path yields `409 unexpected_remote_content` and nothing is pulled. Checking names alone is not enough: a symlinked `gap_journal.jsonl` would let later appends escape the data root. `Storage` additionally opens journal and state files without following symlinks.
   - **Course pins in a pull.** A pull never follows a new source URL and never changes the mounted set silently. If the incoming history changes `.gitmodules`, adds or removes a course, or moves the pin of a course that is not a local seed, the pull is refused with `409 course_pin_unavailable` and manual verification steps. A moved pin of a local seed is fetched, validated as course data and checked out at exactly that commit before the merge; on any failure the previous pins are restored.
+  - **Merge.** Files that `sync.synced` of the vendored core accepts are merged by the core from the merge base's tree; `lib/sync_merge.mjs` merges what only the host understands (course state by replaying both journals with the gap engine, overlays, conversations, older notes by `note_id` with the newest `updated_at` winning, paper records). The result is an ordinary two-parent merge commit built in a temporary index, then applied like a fast-forward. Other files changed on both sides (`.gitmodules`, course pins) are refused. Files that cannot be merged are kept under `local/sync/set-aside/` and reported (`set_aside`, `both_kept`). `local/merge.json` lets a cut-off checkout be undone at the next start. A push that loses a race starts over, up to four times.
   - Applies the checked commit object itself (not a mutable remote ref) via `git merge --ff-only --no-edit <sha>` (closing and reopening the active series service around the merge, and clearing `#standalonePropositions` on `afterMerge`). After the merge the workspace verifies that every indexed supplemental lesson file exists and parses; unreadable ones are reported as `unavailable` (§5.2).
   - **Bootstrap restore (single-device backup, incl. zero-course 1-commit restore).** On a fresh machine the local repository and the backup have unrelated or diverged histories. A pull is allowed to adopt the backup (`git reset --keep <sha>`) only when `#onlyBootstrap()` returns true — either:
     1. **Zero-course 1-commit bootstrap** (default course-free install): `HEAD` has the single commit `Initialise private learner repository` containing only `.gitignore`, with none of `state`, `overlays`, `inbox`, `propositions`, `notes`, `papers`, or `courses` present and zero untracked/ignored learner files. This restores **learner-only** backups automatically (no `.gitmodules` or mounted course submodules; backups registering mounted courses return `409 course_pin_unavailable` with manual verification steps); or
     2. **Bundled-course 2-commit bootstrap** (optional `--include-bundled-course` install): `Initialise private learner repository` followed by `Mount bundled series <series_id>`, matching mounted series, locally available pinned seed commits, and zero learner files.
-    In every other diverged case nothing is merged (`409 diverged`). This is a backup-and-restore path, not multi-device synchronisation.
+    Every other diverged case is merged as described above.
   - If `push: true`, re-asserts the writer lock, then executes `git push --recurse-submodules=no origin main`.
   - On failure, returns a safe error code plus copy-paste shell-quoted `manual_commands` for the user's own terminal. The instructions tell the learner to stop the sidecar first (or restart it afterwards): a live sidecar holds state in memory and must not be written underneath.
 - **Hardened Git invocation:** `execFile` / `execFileSync` with `shell: false`, explicit `cwd`, `maxBuffer: 4 MiB`, timeouts `20 s` (local sync), `90 s` (network async), `5 s` (`--version`). Environment strips all `GIT_*`, `*ASKPASS`, and `TOKEN|SECRET|PASSWORD` variables, and sets `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`. Always prepends:
@@ -288,7 +291,7 @@ The host bridge does **not** expose a native-composer submit event (see [03_ux_a
 | `GET /yt-embed?v=<id>&start=<n>[&end=<n>]` | `text/html; charset=utf-8` | `no-store` | **Local HTTP relay for YouTube Error 153.** Used when the Studio runs under a non-HTTP opaque origin (e.g. desktop `plugin://` webviews where Chromium omits `Referer`) or raw `127.0.0.1` loopback, loaded at `http://localhost:<local_http_port>/yt-embed?...`. Strictly validates 11-char `v` (`^[A-Za-z0-9_-]{11}$`, else `400`) and integer `start`/`end` in `[0, 86400]`. Serves zero learner data and zero tokens; embeds `https://www.youtube-nocookie.com/embed/<id>` with `Referrer-Policy: strict-origin-when-cross-origin` and relays `infoDelivery` (`ls-yt-event`) and `pauseVideo` (`ls-yt-cmd`) via `postMessage`. |
 | `GET /api/media?file=<rel>` | `video/mp4`, `image/png`, `image/jpeg`, `image/webp` | `private, max-age=3600` | **Optional bundled course allowlisted media only.** Returns `404` when course-free or on any miss/invalid path. |
 
-### 5.2 Authenticated `POST` Routes (Token-Checked — 60 Routes)
+### 5.2 Authenticated `POST` Routes (Token-Checked — 81 Routes)
 
 All `POST` routes require `X-Sidecar-Token` (enforced by `SidecarApp` or `DevHost`). Every JSON response sets `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`. Write, repository-mutation, catalog, and concept-graph routes enforce strict key allowlists (`400 unknown_field` on unexpected keys) and series-match guards (`409 series_changed` when optional `series_id` disagrees with the active series). The read-only routes `/api/course`, `/api/lecture`, `/api/gaps`, `/api/state/version`, `/api/repo/status`, and `POST /api/media` ignore unknown extra keys. Routes that read or reconcile adaptive state (`/api/course`, `/api/lecture`, `/api/ask`, `/api/quiz/submit`, `/api/gaps`, `/api/overlay/mutate`, `/api/state/version`) call `reconcileInbox()` before handling the request; `/api/exercise/update`, `/api/progress/update`, `/api/media`, and the `/api/repo/*` and `/api/catalog*` routes do **not** run inbox reconciliation.
 
@@ -335,9 +338,9 @@ All `POST` routes require `X-Sidecar-Token` (enforced by `SidecarApp` or `DevHos
 | `/api/prompts/revert` | `{ role, revision }` | Reverts role persona to a prior revision. | `400`, `503` |
 | `/api/prompts/reset` | `{ role }` | Resets role back to its shipped default persona. | `400`, `503` |
 | `/api/notes/list` | `{ scope?, anchor_kind?, query?, tag?, pinned?, ... }` | Lists anchored study notes across mounted/standalone scopes (corrupt/oversize items isolated as `{ unreadable: true, id/scope, error }`). | `400`, `503 notes_unavailable` |
-| `/api/notes/create` | `{ title?, body_md, anchor, scope?, tags?, quote?, directed_instruction?, agent?, ... }` | Appends note to `learner_repo/notes/<scope>.jsonl` (generic commit subject); returns `LEARNING_STUDIO_NOTE_V1` prompt (with `inbox_proposal_path: inbox/<note_id>.json`, where `note_id` starts with `N-`) when directed. | `400`, `503` |
+| `/api/notes/create` | `{ title?, body_md, anchor, scope?, tags?, quote?, directed_instruction?, agent?, ... }` | Writes the note to `learner_repo/notes/<year>/` with an anchor in `notes/anchors/` (generic commit subject); returns `LEARNING_STUDIO_NOTE_V1` prompt (with `inbox_proposal_path: inbox/<note_id>.json`, where `note_id` starts with `N-`) when directed. | `400`, `503` |
 | `/api/notes/update` | `{ note_id, scope?, ... }` | Updates existing note (and emits `LEARNING_STUDIO_NOTE_V1` with `inbox_proposal_path` when directed). | `400`, `404`, `503` |
-| `/api/notes/delete` | `{ note_id, scope? }` | Deletes note from `learner_repo/notes/<scope>.jsonl`. | `400`, `404`, `503` |
+| `/api/notes/delete` | `{ note_id, scope? }` | Deletes the note, its anchors and any older line of it in `notes/<scope>.jsonl`. | `400`, `404`, `503` |
 | `/api/notes/export` | `{ scope?, ... }` | Exports filtered notes as Markdown. | `400`, `503` |
 | `/api/papers/list` | `{ status?, query?, ... }` | Lists tracked papers in the Paper Reader library (works standalone; corrupt/oversize entries isolated as `{ unreadable: true, id, error }`). | `400`, `503 papers_unavailable` |
 | `/api/papers/get` | `{ paper_id }` | Returns full `paper.json` record, probes (with `delivery_status`), reading state, and `code_meta`. | `400`, `404`, `503` |
@@ -354,6 +357,25 @@ All `POST` routes require `X-Sidecar-Token` (enforced by `SidecarApp` or `DevHos
 | `/api/papers/code/delete` | `{ paper_id, filename }` | Deletes a saved reference snippet and updates `code_meta`, bumping `papers_rev`. | `400`, `404`, `503` |
 | `/api/papers/code/scaffold` | `{ paper_id, algorithm_name?, section?, framework?, target_notes?, agent?, start_new_chat? }` | Returns `LEARNING_STUDIO_PAPER_CODE_V1` prompt (with `inbox_proposal_path: inbox/<request_id>.json` where `request_id` starts with `PC-`) to scaffold runnable code in the user's workspace. | `400`, `404`, `503` |
 | `/api/papers/copyright` | `{ paper_id }` | Formats a ready-to-paste `COPYRIGHT.md` Markdown table row for the paper. | `400`, `404`, `503` |
+
+**What the teacher knows** (`lib/knowledge.mjs`, over the pinned core in `vendor/core/`). Every body may also carry `series_id`, `utc_offset_minutes` (the learner's minutes ahead of UTC) and `time_zone` (IANA); unknown keys are `400 unknown_field`. A refusal by the core is `400 { error: "refused", detail }`. `topic_id` may be `about-me`.
+
+| Route | Request Body | Response |
+|---|---|---|
+| `/api/knowledge/overview` | `{}` | `{ paused, suggestions, about_me, refreshers: { waiting, next }, subjects: [{ area_id, title, declared, shown, shown_reason, pace_text, topics: [row] }], not_started: [{ topic_id, name }] }`; a `row` is `{ topic_id, name, state_words, weak, mix_up, corrected_today, last_used, expected_text, courses }`; `declared` and `shown` are `unsaid`, `new`, `some`, `working` or `fluent`. |
+| `/api/knowledge/refreshers` | `{}` | `{ before_next, worth_another_look, rest, done_lately }`, each a list of `{ refresher_id, topic_id, title, minutes, note, last_used, done_at }`. |
+| `/api/knowledge/topic` | `{ topic_id }` | `{ topic_id, title, area_title, courses, state_words, mix_up, last_used, expected_text, why: [{ text, evidence }], refresher, exists, blocks, text }`. A block is `{ kind: "markdown", markdown }`, `{ kind: "both_kept" }` or `{ kind: "teacher", sentence: { section, text, number, evidence } }`; evidence is `{ event_id, at, kind, course_id, lecture_id, text, correct?, confidence?, reasoning? }`. `text` is the whole page file, for the Markdown editor. |
+| `/api/knowledge/topic/save` | `{ topic_id, base, text }` | The topic view. `base` is the `text` the editor opened; a page changed since is merged, and `409 page_erased` means it was erased since. |
+| `/api/knowledge/topic/remove_sentence` | `{ topic_id, section, text }` | The topic view (a teacher sentence's **Remove**). |
+| `/api/knowledge/topic/delete_page` | `{ topic_id }` | `{ deleted: true }` |
+| `/api/knowledge/topic/correct` | `{ topic_id }` | The topic view (**That's not right**). |
+| `/api/knowledge/erase` | `{ topic_id }` or `{ everything: true }` | `{ erased, notes_left, history_note }`; show `history_note`. |
+| `/api/knowledge/declare` | `{ area_id, level, keep_explaining?, lecture_id? }` | `{ line }` |
+| `/api/knowledge/refresher` | `{ refresher_id, action: "done" \| "later" \| "dismiss", lecture_id? }` | `{ lines }` |
+| `/api/knowledge/settings` | `{ paused?, suggestions? }` (none reads) | `{ paused, suggestions }` |
+| `/api/knowledge/context`, `/lines`, `/check`, `/nudge`, `/topic/propose` | As the MCP tools `ls_get_learner_context`, `ls_teaching_lines`, `ls_answer_check`, `ls_record_nudge`, `ls_edit_topic_page`. | |
+
+Events are made from the course journal when it is written (and on the next knowledge request), with the app's topic and event ids, and committed with it. They live in `learner_repo/knowledge/`; `local/` is never synced. Sync stays fast-forward only.
 
 ### 5.3 HTTP Status Code Summary
 
@@ -372,9 +394,10 @@ All `POST` routes require `X-Sidecar-Token` (enforced by `SidecarApp` or `DevHos
 
 ### 5.4 Shared Stdio MCP Server & Protocol Markers (`core/mcp/server.mjs`)
 
-`core/mcp/server.mjs` implements stdio MCP `2024-11-05` with zero npm dependencies, exposing **33 tools**, **9 static resources**, and **2 resource templates** (covering all 6 portable skills):
+`core/mcp/server.mjs` implements stdio MCP `2024-11-05` with zero npm dependencies, exposing **47 tools**, **9 static resources**, and **2 resource templates** (covering all 8 portable skills):
 
-- **Learning loop & review (10):** `learning_studio_status`, `get_current_lecture`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
+- **What the teacher knows (11):** `ls_get_learner_context`, `ls_teaching_lines`, `ls_answer_check`, `ls_list_topics`, `ls_get_topic`, `ls_edit_topic_page`, `ls_declare_fluency`, `ls_correct_topic`, `ls_erase`, `ls_refresher`, `ls_record_nudge`.
+- **Learning loop & review (13):** `learning_studio_status`, `get_current_lecture`, `get_next_step`, `submit_quiz_answer`, `update_progress`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
 - **Notes (3):** `list_notes`, `save_note`, `delete_note`.
 - **Paper reader (9):** `open_paper`, `list_papers`, `get_paper`, `update_paper`, `probe_paper`, `list_paper_code`, `read_paper_code`, `save_paper_code`, `request_paper_code_scaffold`.
 - **Settings & prompts (5):** `get_settings`, `update_settings`, `get_prompt_overrides` (read-only); `update_prompt_override` and `reset_prompt_override` are UI-only (`Settings → Prompts`) and rejected over MCP with `403 ui_only_operation`.

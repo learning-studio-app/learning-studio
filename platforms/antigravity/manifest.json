@@ -12,11 +12,13 @@
   "skills_dir": "../../plugin/skills",
   "skills": [
     "learning-tutor",
+    "learning-companion",
     "course-author",
     "course-evolve",
     "book-to-course",
     "paper-reader",
-    "study-notes"
+    "study-notes",
+    "nudge"
   ],
   "build_command": "bash scripts/build_platforms.sh --target antigravity --out /tmp/learning-studio-dist",
   "portable_packager": "../../plugin/package_portable.sh",

@@ -118,6 +118,31 @@
     if (last < text.length) add(into, text.slice(last));
     return into;
   }
+  /* pure:table */
+  const isTableRow = (line) => /^\|.*\|$/.test(String(line || '').trim());
+  // A bar inside a code span (`max(|z|)`) is part of the cell, like an escaped one.
+  const tableCells = (line) => line.trim().slice(1, -1).replace(/`[^`]*`/g, (code) => code.replace(/\\?\|/g, '\\|'))
+    .split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  /** A pipe table starting at `lines[i]` (header, separator, rows), or null when it is ordinary text. */
+  function parseTable(lines, i) {
+    if (!isTableRow(lines[i]) || !isTableRow(lines[i + 1])) return null;
+    const head = tableCells(lines[i]);
+    const marks = tableCells(lines[i + 1]);
+    if (marks.length !== head.length || !marks.every((c) => /^:?-+:?$/.test(c))) return null;
+    const align = marks.map((c) => (c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : c.startsWith(':') ? 'left' : null));
+    const rows = [];
+    let end = i + 2;
+    for (; isTableRow(lines[end]); end += 1) {
+      const cells = tableCells(lines[end]);
+      rows.push(head.map((_, k) => cells[k] || ''));
+    }
+    return { head, align, rows, end };
+  }
+  /* pure:end */
+  function tableNode(t) {
+    const row = (cells, tag) => h('tr', null, cells.map((c, k) => inline(c, h(tag, t.align[k] ? { style: `text-align:${t.align[k]}` } : null))));
+    return h('div', { class: 'md-table', tabindex: '0' }, h('table', { style: `min-width:${t.head.length * 11}em` }, h('thead', null, row(t.head, 'th')), h('tbody', null, t.rows.map((r) => row(r, 'td')))));
+  }
   function md(text, cls = 'prose') {
     const root = h('div', { class: cls });
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
@@ -132,6 +157,15 @@
         const buf = [];
         for (i += 1; i < lines.length && !/^```/.test(lines[i].trim()); i++) buf.push(lines[i]);
         add(root, h('pre', { tabindex: '0' }, h('code', null, buf.join('\n'))));
+        continue;
+      }
+      const table = parseTable(lines, i);
+      if (table) {
+        flushPara();
+        // An indented table belongs to the list item above it.
+        if (list && /^\s{2,}/.test(line) && list.lastChild) add(list.lastChild, tableNode(table));
+        else { flushList(); add(root, tableNode(table)); }
+        i = table.end - 1;
         continue;
       }
       const heading = line.match(/^(#{1,4})\s+(.*)$/);
@@ -440,6 +474,8 @@
     outline: 'M2.5 4h1.5M6.5 4h7M2.5 8h1.5M6.5 8h7M2.5 12h1.5M6.5 12h7',
     check: 'M3 8.5l3.2 3.2L13 4.8',
     chat: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z',
+    mic: 'M8 10a2 2 0 0 0 2-2V4.5a2 2 0 0 0-4 0V8a2 2 0 0 0 2 2zM4 7.5a4 4 0 0 0 8 0M8 11.5V14',
+    speaker: 'M2.5 6h2.5L8.5 3v10L5 10H2.5zM10.500 5.500a3.500 3.500 0 0 1 0 5M12 3.800a5.800 5.800 0 0 1 0 8.400',
     pin: 'M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.500 9.800 8 14 8 14zM8 8.200a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400z',
   });
   // Set by the standalone preview host only when it was started with --simulate-tutor.
@@ -520,7 +556,7 @@
     props: { items: [], summary: null, loading: false, loadedSeries: null, query: '', status: '', error: null },
     prompts: { roles: [], loaded: false, loading: false, selected: 'tutor', detail: null, draftText: '', draftNote: '', dirty: false, busy: false, notice: null },
     ask: null, asked: [], draft: '', later: new Set(), tutors: new Map(),
-    scroll: new Map(), timerEnd: 0, timerSeg: null, disc: new Map(),
+    today: false, scroll: new Map(), timerEnd: 0, timerSeg: null, disc: new Map(),
     roadmapMode: 'evolved', flash: new Set(), focus: 'off',
     pollFailures: 0, pollTimer: null,
     activity: { stats: null, seriesStats: null, recentActions: [], filter: 'all', lastTickMs: Date.now(), pendingS: 0, timer: null, loading: false },
@@ -1068,6 +1104,10 @@
     N.stepKey = null; N.stepNotes = []; N.filters.scope = '';
     P.props = [];
     S.scroll.clear(); S.later.clear(); S.flash.clear();
+    if ($('reply-text')) $('reply-text').value = '';
+    if (voice) voice.end();
+    Y = emptyTopics();
+    if ($('topics-dialog').open) $('topics-dialog').close();
     stopPlayer();
     dropBlobs();
     for (const d of [$('detail-dialog'), $('lecture-dialog'), $('materials-dialog')]) if (d.open) d.close();
@@ -1091,9 +1131,482 @@
   }
 
   // ---------------------------------------------------------------------
+  // Your topics: what the teacher knows (spec 05 §7). The words are the app's.
+  // ---------------------------------------------------------------------
+  const TOPIC_LEVELS = { unsaid: 'Not said', new: 'New to me', some: 'I\u2019ve met it', working: 'I use it', fluent: 'I could teach it' };
+  const TOPIC_SHOWN = { new: 'getting started', some: 'knows the basics', working: 'uses it well', fluent: 'deep' };
+  const TOPICS_EMPTY = 'I don\u2019t know anything about you yet. After a few checks this will say what I\u2019ve seen, and you can tell me where you\u2019re starting from.';
+  const TOPICS_PAUSED = 'Paused. I\u2019m teaching every lesson the same way for everyone and not adding here. Your progress and reviews continue.';
+  const ABOUT_ME = 'about-me';
+  const ABOUT_PROMPT = 'Tell me anything that would help me teach you: what you do, what you already know, how much time you have.';
+  const MIX_UP = 'has caught you more than once';
+  const emptyTopics = () => ({ data: null, groups: null, suggestions: true, failed: false, view: 'list', id: null, page: null, edit: null, run: null, why: false, open: new Set(), removing: new Set(), notStarted: false, doneOpen: false, token: 0 });
+  let Y = emptyTopics();
+
+  function topicsApi(path, body = {}) {
+    return api(`/api/knowledge/${path}`, {
+      ...body,
+      ...(S.seriesId ? { series_id: S.seriesId } : {}),
+      utc_offset_minutes: -new Date().getTimezoneOffset(),
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    });
+  }
+  /** A write whose failure is said once, in the app's words. Null when it did not happen. */
+  async function topicsWrite(path, body, failed = 'That could not be saved.') {
+    const held = Y;
+    try {
+      const res = await topicsApi(path, body);
+      return held === Y ? res : null;
+    } catch (e) {
+      if (e.code === 'series_changed' || e.code === 'stale_version') await sync({ force: true });
+      toast(e.body && e.body.detail ? `${failed} ${e.body.detail}` : failed);
+      return null;
+    }
+  }
+  const dayText = (iso) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()}`;
+  };
+  const dots = (list) => list.filter(Boolean).join(' · ');
+  const tButton = (label, fk, onclick, cls = '', extra = {}) =>
+    h('button', { type: 'button', class: `btn${cls ? ` ${cls}` : ''}`, dataset: { fk }, onclick, ...extra }, label);
+
+  /** Reads the list again, and the open page unless it is being written. */
+  async function openTopics() {
+    const held = Y;
+    const token = (held.token += 1);
+    try {
+      const [data, groups] = await Promise.all([topicsApi('overview'), topicsApi('refreshers')]);
+      if (held !== Y || token !== Y.token) return;
+      Y.data = data; Y.groups = groups; Y.failed = false;
+    } catch {
+      if (held !== Y || token !== Y.token) return;
+      Y.failed = true;
+    }
+    if (Y.view === 'topic' && !Y.edit) await loadTopic();
+    else renderTopics();
+  }
+  async function loadTopic() {
+    const held = Y;
+    const id = Y.id;
+    let page = null;
+    try { page = await topicsApi('topic', { topic_id: id }); } catch (e) {
+      if (held !== Y || id !== Y.id) return;
+      if (e.code === 'unknown_topic') { Y.view = 'list'; Y.id = null; } else toast('This page could not be loaded.');
+    }
+    if (held !== Y || id !== Y.id) return;
+    Y.page = page;
+    renderTopics();
+  }
+  function discardEdit() {
+    if (Y.edit && Y.edit.text !== Y.edit.base && !window.confirm('Discard what you wrote?')) return false;
+    Y.edit = null;
+    return true;
+  }
+  async function showTopic(id) {
+    if (Y.view === 'topic' && Y.id === id) return;
+    if (!discardEdit()) return;
+    Y.view = 'topic'; Y.id = id; Y.page = null; Y.why = false; Y.open.clear(); Y.run = null;
+    renderTopics();
+    await loadTopic();
+    const title = $('topic-title');
+    if (title) title.focus();
+  }
+  function showTopicsList(view = 'list') {
+    if (!discardEdit()) return;
+    const from = Y.id;
+    Y.view = view; Y.id = null; Y.page = null; Y.run = null;
+    renderTopics();
+    const back = $('topics').querySelector(view === 'backlog' ? '#backlog-title' : `[data-fk="topic-${from}"]`);
+    if (back) back.focus();
+  }
+
+  function renderTopics() {
+    const panel = $('topics');
+    const active = document.activeElement;
+    const fk = active && panel.contains(active) && active.dataset ? active.dataset.fk : null;
+    const scroll = panel.querySelector('.topics-list');
+    const top = scroll ? scroll.scrollTop : 0;
+    clear(panel);
+    const data = Y.data;
+    const beside = Y.view === 'list' ? h('p', { class: 'topics-hint muted' }, 'Choose a topic to read what I\u2019ve seen.')
+      : Y.view === 'backlog' ? backlogNode() : Y.view === 'run' ? runNode() : topicNode();
+    add(panel, h('div', { class: 'topics-inner', dataset: { view: Y.view } },
+      h('div', { class: 'topics-list' },
+        h('div', { class: 'topics-head' },
+          h('h1', null, 'Your topics'),
+          data ? toggle('Pause', 'topics-pause', data.paused, setTopicsPaused) : null),
+        !data ? h('p', { class: 'muted' }, Y.failed ? 'This could not be loaded.' : 'Loading\u2026') : topicList(data),
+        Y.failed ? tButton('Try again', 'topics-retry', () => openTopics(), 'btn-small') : null),
+      h('div', { class: 'topics-page' }, beside)));
+    panel.querySelector('.topics-list').scrollTop = top;
+    if (fk) {
+      const again = [...panel.querySelectorAll('[data-fk]')].find((el) => el.dataset.fk === fk);
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+  function toggle(label, fk, on, change) {
+    return h('label', { class: 'topics-switch' },
+      h('input', { type: 'checkbox', role: 'switch', dataset: { fk }, checked: on, onchange: (e) => change(e.target.checked) }),
+      h('span', null, label));
+  }
+  async function setTopicsPaused(paused) {
+    await topicsWrite('settings', { paused });
+    await openTopics();
+  }
+  function topicRow(fk, selected, onclick, ...lines) {
+    return h('li', null, h('button', { type: 'button', class: 'topic-row', dataset: { fk }, 'aria-current': selected ? 'true' : null, onclick },
+      h('span', { class: 'topic-lines' }, lines), h('span', { class: 'topic-go', 'aria-hidden': 'true' }, '\u203a')));
+  }
+  function topicList(data) {
+    const empty = !data.subjects.length && !data.about_me;
+    const about = () => showTopic(ABOUT_ME);
+    return [
+      data.paused ? h('p', { class: 'topics-note', role: 'status' }, TOPICS_PAUSED) : null,
+      empty ? [h('p', null, TOPICS_EMPTY), tButton('Tell me what you already know', 'topics-tell', about, 'btn-primary')] : null,
+      h('ul', { class: 'topic-rows' },
+        topicRow(`topic-${ABOUT_ME}`, Y.id === ABOUT_ME, about, h('strong', null, 'About you'),
+          data.about_me ? h('span', { class: 'muted' }, `"${data.about_me}"`) : null),
+        data.refreshers.waiting ? topicRow('topics-refreshers', Y.view === 'backlog', () => showTopicsList('backlog'),
+          h('strong', null, `Refreshers · ${data.refreshers.waiting}`),
+          data.refreshers.next ? h('span', { class: 'muted' }, `next: ${data.refreshers.next}`) : null) : null),
+      data.subjects.map(subjectNode),
+      data.not_started.length ? h('details', {
+        class: 'topics-more', open: Y.notStarted, ontoggle: (e) => { Y.notStarted = e.target.open; },
+      }, h('summary', { dataset: { fk: 'topics-notstarted' } }, `Not started · ${data.not_started.length}`),
+        h('ul', { class: 'topic-rows' }, data.not_started.map((t) =>
+          topicRow(`topic-${t.topic_id}`, Y.id === t.topic_id, () => showTopic(t.topic_id), h('span', null, t.name))))) : null,
+      h('div', { class: 'topics-foot' },
+        toggle('Suggestions', 'topics-suggestions', data.suggestions, async (on) => { await topicsWrite('settings', { suggestions: on }); await openTopics(); }),
+        h('p', { class: 'muted' }, 'A nudge now and then, with its reason. At most one per lesson.'),
+        empty ? null : tButton('Erase everything my teacher knows\u2026', 'topics-erase-all', eraseEverything, 'btn-small btn-danger')),
+    ];
+  }
+  function subjectNode(s) {
+    const shown = TOPIC_SHOWN[s.shown] ? `Shown so far: ${TOPIC_SHOWN[s.shown]}` : 'Not enough answers yet';
+    const select = h('select', {
+      dataset: { fk: `declare-${s.area_id}` }, 'aria-label': `What you know about ${s.title}`,
+      onchange: async (e) => {
+        const res = await topicsWrite('declare', { area_id: s.area_id, level: e.target.value }, 'Your answer could not be saved.');
+        if (res && res.line) toast(res.line.text);
+        await openTopics();
+      },
+    }, Object.entries(TOPIC_LEVELS).map(([value, words]) =>
+      h('option', { value, selected: value === s.declared }, value === 'unsaid' || value !== s.declared ? words : `You said: ${words}`)));
+    return h('section', { class: 'topics-subject' },
+      h('h2', null, s.title),
+      h('div', { class: 'topics-fluency' }, select,
+        s.shown_reason ? h('details', null, h('summary', { title: 'What this rests on' }, shown), h('p', { class: 'muted' }, s.shown_reason))
+          : h('span', { class: 'muted' }, shown)),
+      s.pace_text ? h('p', { class: 'muted' }, s.pace_text) : null,
+      h('ul', { class: 'topic-rows' }, s.topics.map((t) => {
+        const when = dots([t.last_used && `last used ${t.last_used}`, t.expected_text]);
+        return topicRow(`topic-${t.topic_id}`, Y.id === t.topic_id, () => showTopic(t.topic_id),
+          h('span', { class: 'topic-name' }, t.name),
+          h('span', { class: t.weak ? 'topic-state is-weak' : 'topic-state' }, dots([t.state_words, t.mix_up && MIX_UP, t.corrected_today && 'Corrected today'])),
+          when ? h('span', { class: 'muted' }, when) : null,
+          t.courses.length > 1 ? h('span', { class: 'muted' }, t.courses.join(' · ')) : null);
+      })));
+  }
+  const paneHead = (title, id, ...actions) => h('div', { class: 'topics-pane-head' },
+    tButton('Back', 'topics-back', () => showTopicsList(), 'btn-small btn-ghost topics-back'),
+    h('h2', { id, tabindex: '-1' }, title), actions);
+
+  function evidenceNode(e) {
+    return h('li', { class: 'evidence' },
+      h('span', null, e.text),
+      h('span', { class: 'muted' }, dots([dayText(e.at), e.lecture_id,
+        typeof e.correct === 'boolean' && (e.correct ? 'right' : 'wrong'), e.confidence && `marked ${e.confidence} confidence`])),
+      e.reasoning ? h('span', { class: 'muted' }, `You said: ${e.reasoning}`) : null);
+  }
+  function footnoteText(evidence) {
+    const uniq = (list) => [...new Set(list.filter(Boolean))];
+    return dots([uniq(evidence.map((e) => dayText(e.at))).join(' and '), uniq(evidence.map((e) => e.lecture_id)).join(', '),
+      `${evidence.length} answer${evidence.length === 1 ? '' : 's'}`]);
+  }
+  const sentenceKey = (id, s) => `${id}\n${s.section}\n${s.text}`;
+
+  function topicNode() {
+    const p = Y.page;
+    if (!p) return h('p', { class: 'muted' }, 'Loading\u2026');
+    const about = p.topic_id === ABOUT_ME;
+    const title = about ? 'About you' : p.title;
+    if (Y.edit) return editorNode(title, about);
+    const header = dots([p.area_title.toLowerCase(), p.courses.join(', ')]);
+    const next = p.expected_text && p.expected_text.startsWith('refresher') ? `expected to need a ${p.expected_text}` : p.expected_text;
+    const state = dots([p.state_words, p.mix_up && MIX_UP, p.last_used && `last used ${p.last_used}`, next]);
+    const blank = about && p.blocks.every((b) => b.kind !== 'teacher' && !(b.markdown || '').trim());
+    const notes = p.blocks.filter((b) => b.kind === 'teacher' && b.sentence.evidence.length && !Y.removing.has(sentenceKey(p.topic_id, b.sentence)));
+    return h('article', { class: 'topic-view' },
+      paneHead(title, 'topic-title',
+        tButton('Edit', 'topic-edit', startEdit, 'btn-small', { 'aria-label': 'Edit the page' })),
+      header ? h('p', { class: 'muted' }, header) : null,
+      state ? h('p', { class: 'topic-standing' }, state) : null,
+      about ? null : h('div', { class: 'topics-actions' },
+        p.refresher ? tButton(`Refresh · ${p.refresher.minutes} min`, 'topic-refresh', () => startRefresher(p.refresher), 'btn-primary') : null,
+        tButton('That\u2019s not right', 'topic-notright', notRight)),
+      p.why.length ? h('details', { class: 'topics-more', open: Y.why, ontoggle: (e) => { Y.why = e.target.open; } },
+        h('summary', { dataset: { fk: 'topic-why' } }, 'Why I think so'),
+        p.why.map((r) => h('div', { class: 'topic-reason' }, h('p', null, r.text), h('ul', { class: 'evidence-list' }, r.evidence.map(evidenceNode))))) : null,
+      blank ? [h('p', null, ABOUT_PROMPT), tButton('Write', 'topic-write', startEdit, 'btn-primary')] : null,
+      p.blocks.map((b) => blockNode(p, b, about)),
+      notes.length ? h('ul', { class: 'footnotes' }, notes.map((b) => h('li', null, h('button', {
+        type: 'button', dataset: { fk: `note-${b.sentence.number}` }, 'aria-expanded': String(Y.open.has(b.sentence.number)),
+        onclick: () => toggleEvidence(b.sentence.number),
+      }, `${superscript(b.sentence.number)} ${footnoteText(b.sentence.evidence)}`)))) : null,
+      h('div', { class: 'topics-actions topics-danger' },
+        p.exists ? tButton('Delete this page', 'topic-delete', deletePage, 'btn-small') : null,
+        about ? null : tButton('Erase this topic\u2026', 'topic-erase', eraseTopic, 'btn-small btn-danger'),
+        tButton('Copy as Markdown', 'topic-copy', async () => {
+          try { await navigator.clipboard.writeText(p.text); toast('Copied.'); } catch { toast('The page could not be copied.'); }
+        }, 'btn-small btn-ghost')));
+  }
+  const superscript = (n) => String(n).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+  function toggleEvidence(number) {
+    if (!Y.open.delete(number)) Y.open.add(number);
+    renderTopics();
+  }
+  function blockNode(p, b, about) {
+    if (b.kind === 'markdown') return md(b.markdown, 'prose');
+    if (b.kind === 'both_kept') return h('p', { class: 'muted' }, 'Both kept. Delete the one you don\u2019t want.');
+    const s = b.sentence;
+    if (Y.removing.has(sentenceKey(p.topic_id, s))) return null;
+    const open = Y.open.has(s.number);
+    return h('div', { class: 'teacher-sentence' },
+      h('button', {
+        type: 'button', class: 'sentence-words', dataset: { fk: `sentence-${s.number}` }, 'aria-expanded': String(open),
+        'aria-label': `Teacher\u2019s note, ${s.text}, evidence: ${s.evidence.length} answer${s.evidence.length === 1 ? '' : 's'}`,
+        onclick: () => toggleEvidence(s.number),
+      }, inline(s.text, h('span')), h('sup', null, superscript(s.number))),
+      open ? h('ul', { class: 'evidence-list' }, s.evidence.map(evidenceNode)) : null,
+      h('div', { class: 'topics-actions' },
+        tButton('Remove', `remove-${s.number}`, () => removeSentence(p.topic_id, s), 'btn-small btn-ghost'),
+        about ? null : tButton('That\u2019s not right', `notright-${s.number}`, notRight, 'btn-small btn-ghost')));
+  }
+
+  /** Gone from the screen at once; removed once the five seconds of Undo are over. */
+  function removeSentence(topicId, s) {
+    const held = Y;
+    const key = sentenceKey(topicId, s);
+    held.removing.add(key);
+    renderTopics();
+    const undo = () => { held.removing.delete(key); if (held === Y) renderTopics(); };
+    const timer = window.setTimeout(async () => {
+      note.remove();
+      if (held !== Y) return;
+      const page = await topicsWrite('topic/remove_sentence', { topic_id: topicId, section: s.section, text: s.text }, 'The sentence could not be removed.');
+      held.removing.delete(key);
+      if (held !== Y) return;
+      if (page && Y.id === topicId && !Y.edit) Y.page = page;
+      renderTopics();
+    }, 5000);
+    const note = h('div', { class: 'toast' }, h('span', { class: 'glyph', 'aria-hidden': 'true' }), h('span', null, 'Removed.'),
+      h('span', { class: 'toast-actions' }, h('button', {
+        type: 'button', dataset: { fk: 'topics-undo' }, onclick: () => { window.clearTimeout(timer); note.remove(); undo(); },
+      }, 'Undo')));
+    add($('toasts'), note);
+  }
+
+  function startEdit() {
+    Y.edit = { base: Y.page.text, text: Y.page.text, preview: false, saving: false };
+    renderTopics();
+    const field = $('topic-source');
+    if (field) field.focus();
+  }
+  const pageBody = (source) => source.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').replace(/<!--[\s\S]*?-->/g, '')
+    // The sources under a teacher sentence are for the file, not the preview.
+    .replace(/^\[\^[^\]]+\]:.*$/gm, '').replace(/\[\^[^\]]+\]/g, '');
+  function editorNode(title, about) {
+    const e = Y.edit;
+    const preview = h('div', { class: 'topic-preview', role: 'region', 'aria-label': 'Preview' }, md(pageBody(e.text), 'prose'));
+    const field = h('textarea', {
+      id: 'topic-source', dataset: { fk: 'topic-source' }, 'aria-label': `${title} as Markdown`, spellcheck: 'true',
+      placeholder: about ? ABOUT_PROMPT : null,
+      oninput: (event) => { e.text = event.target.value; clear(preview); add(preview, md(pageBody(e.text), 'prose')); },
+    });
+    field.value = e.text;
+    return h('article', { class: 'topic-view', dataset: { preview: String(e.preview) } },
+      paneHead(title, 'topic-title'),
+      h('div', { class: 'topics-actions' },
+        tButton('Done', 'edit-done', saveEdit, 'btn-primary', { disabled: e.saving }),
+        tButton('Cancel', 'edit-cancel', () => { if (discardEdit()) renderTopics(); }),
+        tButton(e.preview ? 'Keep writing' : 'Preview', 'edit-preview', () => { e.preview = !e.preview; renderTopics(); }, 'topics-preview-toggle')),
+      h('p', { class: 'muted' }, 'Write anything. If you change one of my sentences it becomes yours, and I\u2019ll stop updating it.'),
+      h('div', { class: 'topic-editor' }, field, preview));
+  }
+  async function saveEdit() {
+    const e = Y.edit;
+    const id = Y.id;
+    if (e.saving) return;
+    if (e.text === e.base) { Y.edit = null; renderTopics(); return; }
+    e.saving = true;
+    const page = await topicsWrite('topic/save', { topic_id: id, base: e.base, text: e.text }, 'The page could not be saved.');
+    e.saving = false;
+    if (!page || Y.edit !== e) { renderTopics(); return; }
+    Y.edit = null; Y.page = page;
+    await openTopics();
+  }
+
+  /** A question with its choices, in the sheet other details use. */
+  function topicsSheet(title, body, actions) {
+    const dialog = $('topics-dialog');
+    const close = () => dialog.close();
+    add(clear(dialog), h('div', { class: 'dlg' },
+      h('div', { class: 'dlg-head' }, h('h2', { id: 'topics-dialog-title' }, title)),
+      h('div', { class: 'dlg-body' }, body),
+      h('div', { class: 'dlg-foot' }, actions(close), tButton('Cancel', 'sheet-cancel', close))));
+    dialog.showModal();
+    return dialog;
+  }
+  function notRight() {
+    const id = Y.id;
+    const refresher = Y.page.refresher;
+    const choice = (title, words, run) => h('button', { type: 'button', class: 'topic-choice', onclick: () => { $('topics-dialog').close(); run(); } },
+      h('strong', null, title), h('span', { class: 'muted' }, words));
+    topicsSheet('That\u2019s not right', [
+      refresher ? choice('Check me now', 'Two or three questions; whatever happens is what I\u2019ll go by', () => startRefresher(refresher, true)) : null,
+      choice('Start fresh on this', 'I\u2019ll go only by what you do from now on. Your course review dates don\u2019t change.', async () => {
+        const page = await topicsWrite('topic/correct', { topic_id: id });
+        if (page && Y.id === id) Y.page = page;
+        await openTopics();
+      }),
+    ], () => null);
+  }
+  async function deletePage() {
+    const id = Y.id;
+    const title = id === ABOUT_ME ? 'you' : Y.page.title;
+    if (!window.confirm(`Delete the page about ${title}? This removes the text you see. Your answers on it stay, and so does the record of what I wrote here before, so I may write on it again. To remove those too, use Erase this topic.`)) return;
+    if (await topicsWrite('topic/delete_page', { topic_id: id }, 'The page could not be deleted.')) {
+      toast(`Deleted the page about ${title}.`);
+      await openTopics();
+    }
+  }
+  const notesKept = (n) => (!n ? '' : n === 1 ? ' One note stays, no longer under a topic.' : ` ${n} notes stay, no longer under a topic.`);
+  function erased(words, res) {
+    toast(`${words}${notesKept(res.notes_left)} ${res.history_note}`);
+    Y.view = 'list'; Y.id = null; Y.page = null; Y.edit = null; Y.run = null;
+    return openTopics();
+  }
+  async function eraseTopic() {
+    const id = Y.id;
+    const title = Y.page.title;
+    if (!window.confirm(`Erase ${title}? Your answers on it, what I worked out and its page all go, and so do my lines about it in our past conversations. Your notes and highlights stay. Your place in the course doesn\u2019t change. If you keep your learning in Git, older versions there still hold it.`)) return;
+    const res = await topicsWrite('erase', { topic_id: id }, 'The topic could not be erased.');
+    if (res) await erased(`Erased ${title}.`, res);
+  }
+  function eraseEverything() {
+    const button = tButton('Erase everything', 'erase-all', async () => {
+      $('topics-dialog').close();
+      const res = await topicsWrite('erase', { everything: true }, 'Nothing could be erased.');
+      if (res) await erased('Erased everything I knew about you.', res);
+    }, 'btn-danger', { disabled: true });
+    topicsSheet('Erase everything my teacher knows', [
+      h('div', null, h('h3', null, 'What goes'), h('p', null, 'Every record of what you answered, asked and told me, all topic pages, and what I said about you in our past conversations. Your own messages and the lesson talk stay.')),
+      h('div', null, h('h3', null, 'What stays'), h('p', null, 'Your place in each course and your review dates. Your notes, highlights and handwriting. Use Reset progress or delete notes separately.')),
+      h('p', null, 'If you keep your learning in Git, older versions there still hold what is erased.'),
+      h('div', { class: 'field' }, h('input', {
+        type: 'text', 'aria-label': 'Type ERASE', placeholder: 'Type ERASE', autocomplete: 'off',
+        oninput: (e) => { button.disabled = e.target.value.trim() !== 'ERASE'; },
+      })),
+    ], () => button);
+  }
+
+  // -- refreshers -------------------------------------------------------------
+
+  function backlogNode() {
+    const g = Y.groups;
+    if (!g) return h('p', { class: 'muted' }, 'Loading\u2026');
+    const waiting = g.before_next.length + g.worth_another_look.length + g.rest.length;
+    let first = true;
+    const row = (c, isWaiting) => {
+      const lead = isWaiting && first;
+      if (lead) first = false;
+      const respond = async (action) => { await topicsWrite('refresher', { refresher_id: c.refresher_id, action }); await openTopics(); };
+      return h('li', { class: 'backlog-row' },
+        h('span', { class: 'topic-lines' }, h('span', { class: 'topic-name' }, `${c.title} · ${c.minutes} min`),
+          c.note ? h('span', { class: 'muted' }, c.note) : null,
+          c.done_at ? h('span', { class: 'muted' }, `Done ${c.done_at.split('T')[0]}`) : null),
+        isWaiting ? h('span', { class: 'topics-actions' },
+          tButton('Start', `start-${c.refresher_id}`, () => startRefresher(c), `btn-small${lead ? ' btn-primary' : ''}`, { 'aria-label': `Start ${c.title}` }),
+          tButton('Later', `later-${c.refresher_id}`, () => respond('later'), 'btn-small btn-ghost'),
+          tButton('Don\u2019t suggest this', `dismiss-${c.refresher_id}`, () => respond('dismiss'), 'btn-small btn-ghost'),
+          tButton('Open topic', `open-${c.refresher_id}`, () => showTopic(c.topic_id), 'btn-small btn-ghost')) : null);
+    };
+    const group = (title, cards) => (cards.length ? [h('h3', null, title), h('ul', { class: 'backlog' }, cards.map((c) => row(c, true)))] : null);
+    return h('div', { class: 'topic-view' },
+      paneHead(waiting ? `Refreshers · ${waiting}` : 'Refreshers', 'backlog-title'),
+      waiting ? null : h('p', null, 'Nothing to refresh. I\u2019ll put things here when a lesson needs something you haven\u2019t used for a while.'),
+      group(S.lectureId && !String(S.lectureId).startsWith('SUP-') ? `Before ${S.lectureId}` : 'Before the next lesson', g.before_next),
+      group('Worth another look', g.worth_another_look),
+      group('Not used for a while', g.rest),
+      g.done_lately.length ? h('details', { class: 'topics-more', open: Y.doneOpen, ontoggle: (e) => { Y.doneOpen = e.target.open; } },
+        h('summary', { dataset: { fk: 'backlog-done' } }, `Done lately · ${g.done_lately.length}`),
+        h('ul', { class: 'backlog' }, g.done_lately.map((c) => row(c, false)))) : null);
+  }
+  /** The short version, then its checks. `checkOnly` is "Check me now": the refresher stays. */
+  async function startRefresher(card, checkOnly = false) {
+    const res = await topicsWrite('lines', { moment: 'refresher', refresher_id: card.refresher_id }, 'This refresher could not be opened. Your progress is not affected.');
+    if (!res || res.paused || !res.checks) return;
+    Y.view = 'run';
+    Y.run = { card, checkOnly, bridge: res.bridge_md, checks: res.checks, index: 0, pick: null, confidence: null, result: null, busy: false };
+    renderTopics();
+    const title = $('run-title');
+    if (title) title.focus();
+  }
+  function runNode() {
+    const r = Y.run;
+    const check = r.checks[r.index];
+    const last = r.index + 1 >= r.checks.length;
+    const finish = async () => {
+      if (!r.checkOnly) {
+        const res = await topicsWrite('refresher', { refresher_id: r.card.refresher_id, action: 'done' }, 'The refresher could not be closed.');
+        if (!res) return;
+        for (const line of res.lines) toast(line.text);
+      }
+      showTopicsList('backlog');
+      await openTopics();
+    };
+    const submit = async () => {
+      if (r.pick === null || r.busy) return;
+      r.busy = true;
+      const res = await topicsWrite('check', {
+        topic_id: check.topic_id, quiz_id: check.quiz_id, answer_index: r.pick, ...(r.confidence ? { confidence: r.confidence } : {}),
+      }, 'Your answer could not be saved.');
+      r.busy = false;
+      if (res) r.result = res;
+      renderTopics();
+    };
+    const res = r.result;
+    return h('div', { class: 'topic-view' },
+      paneHead(r.checkOnly ? `Check me now · ${r.card.title}` : `Refresher · ${r.card.title} · ${r.card.minutes} min`, 'run-title'),
+      r.bridge ? [h('h3', null, 'The short version'), md(r.bridge, 'prose')] : null,
+      check ? h('fieldset', { class: 'run-check' },
+        h('legend', null, `Check ${r.index + 1} of ${r.checks.length}`),
+        md(check.prompt, 'prose'),
+        check.choices.map((choice, i) => h('label', { class: 'run-choice' },
+          h('input', { type: 'radio', name: 'run-pick', dataset: { fk: `pick-${i}` }, checked: r.pick === i, disabled: Boolean(res), onchange: () => { r.pick = i; renderTopics(); } }),
+          inline(choice, h('span')),
+          res && res.correct_index === i ? h('span', { class: 'chip chip-accent' }, 'Correct answer') : null)),
+        res ? null : [confidencePills({ value: r.confidence, onChange: (v) => { r.confidence = v; renderTopics(); }, fkPrefix: 'run' }),
+          tButton('Check', 'run-check', submit, 'btn-primary', { disabled: r.pick === null })]) : null,
+      res ? h('div', { role: 'status' },
+        h('p', null, h('strong', null, res.correct ? 'Correct.' : 'Not quite.')),
+        res.explanation ? md(res.explanation, 'prose') : null,
+        (res.lines || []).map((line) => h('p', { class: 'topics-note' }, line.text))) : null,
+      h('div', { class: 'topics-actions' },
+        res && !last ? tButton('Next check', 'run-next', () => { r.index += 1; r.pick = null; r.confidence = null; r.result = null; renderTopics(); }, 'btn-primary') : null,
+        (res && last) || !check ? tButton(r.checkOnly ? 'Done' : 'Finish', 'run-finish', finish, 'btn-primary') : null));
+  }
+  $('topics').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || Y.view === 'list') return;
+    e.preventDefault();
+    if (Y.edit) { if (discardEdit()) renderTopics(); } else showTopicsList();
+  });
+
+  // ---------------------------------------------------------------------
   // Destinations: Lecture | Gaps & Roadmap | Papers | Explore
   // ---------------------------------------------------------------------
-  const LAYOUTS = ['lecture', 'gaps', 'papers', 'explore'];
+  const LAYOUTS = ['lecture', 'gaps', 'papers', 'explore', 'topics'];
   function updateSkipLink() {
     const link = $('skip-link');
     if (!link) return;
@@ -1107,6 +1620,7 @@
       gaps: ['#gaps', 'Skip to gaps and roadmap'],
       papers: ['#papers', 'Skip to paper reader'],
       explore: ['#explore', 'Skip to explore'],
+      topics: ['#topics', 'Skip to your topics'],
     };
     const [href, label] = targets[S.layout] || targets.lecture;
     link.setAttribute('href', href);
@@ -1122,6 +1636,7 @@
       syncOutlineToggle();
     }
     const was = S.layout;
+    if (voice && layout !== 'lecture') voice.end();
     if (was !== layout) flushStudyTime({ force: true });
     if (was === 'papers' && layout !== 'papers' && typeof pausePdfCanvas === 'function') pausePdfCanvas();
     S.layout = layout;
@@ -1132,7 +1647,7 @@
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    const panels = { lecture: 'lesson', gaps: 'gaps', papers: 'papers', explore: 'explore' };
+    const panels = { lecture: 'lesson', gaps: 'gaps', papers: 'papers', explore: 'explore', topics: 'topics' };
     for (const [key, panelId] of Object.entries(panels)) {
       const panel = $(panelId);
       if (panel) panel.hidden = key !== layout;
@@ -1147,6 +1662,7 @@
     }
     if (layout === 'papers') openPapers();
     if (layout === 'explore') openExplore();
+    if (layout === 'topics') { renderTopics(); openTopics(); }
     if (layout === 'lecture' && was !== 'lecture' && S.segmentId) setScroll(S.scroll.get(S.segmentId) || 0);
     try { window.sessionStorage.setItem('ls.layout', layout); } catch { /* storage may be unavailable in a sandboxed frame */ }
   }
@@ -1282,6 +1798,7 @@
       const d = e.data;
       if (!d || d.type !== 'ls-yt-event' || !d.info) return;
       if (typeof d.info.currentTime === 'number') { S.player.ytTime = d.info.currentTime; updateMediaTime(); }
+      if (typeof d.info.playerState === 'number') S.player.ytState = d.info.playerState;
       if (d.info.playerState === 0) offerNext();
       return;
     }
@@ -1290,6 +1807,7 @@
     if (typeof data === 'string') { try { data = JSON.parse(data); } catch { return; } }
     if (!data || data.event !== 'infoDelivery' || !data.info) return;
     if (typeof data.info.currentTime === 'number') { S.player.ytTime = data.info.currentTime; updateMediaTime(); }
+    if (typeof data.info.playerState === 'number') S.player.ytState = data.info.playerState;
     if (data.info.playerState === 0) offerNext();
   });
 
@@ -1303,7 +1821,7 @@
     const p = S.player;
     pauseMedia();
     if (p.frame) { try { p.frame.src = 'about:blank'; } catch { /* detached */ } }
-    p.video = null; p.frame = null; p.relayOrigin = null; p.ytTime = null; p.loaded = false; p.mediaId = null; p.kind = null; p.segId = null; p.token += 1;
+    p.video = null; p.frame = null; p.relayOrigin = null; p.ytTime = null; p.ytState = null; p.loaded = false; p.mediaId = null; p.kind = null; p.segId = null; p.token += 1;
   }
 
   /** Actual player position of the current step's media, never the planned lecture minutes. */
@@ -1394,6 +1912,7 @@
         p.relayOrigin = relay;
         p.loaded = true;
         add(frame, iframe);
+        if (voice) voice.check();
         updateMediaTime();
       };
       // Nothing is requested from the video host until the learner asks.
@@ -1414,7 +1933,7 @@
         video.addEventListener('timeupdate', updateMediaTime);
         video.addEventListener('loadedmetadata', updateMediaTime);
         video.addEventListener('ended', offerNext);
-        video.addEventListener('play', () => { const end = $('media-end'); if (end) end.hidden = true; });
+        video.addEventListener('play', () => { const end = $('media-end'); if (end) end.hidden = true; if (voice) voice.check(); });
         add(frame, video);
         p.video = video;
         mediaUrl(m.file).then((url) => {
@@ -1481,6 +2000,7 @@
     if (!seg) return;
     if (NARROW.matches) toggleOutline(false, { restoreFocus: false });
     if (id === S.segmentId && !S.detour) return;
+    endToday();
     saveScroll();
     flushStudyTime({ force: true });
     S.segmentId = id;
@@ -1660,14 +2180,23 @@
         h('span', { class: 'spacer' }),
         h('div', { class: 'seg-control focus-control', role: 'group', 'aria-label': 'Focus', id: 'focus-control' },
           h('span', { class: 'focus-label', 'aria-hidden': 'true' }, 'Focus'), focusBtn('stage', 'Stage'), focusBtn('notes', 'Notes'))),
+      h('div', { class: 'today measure', id: 'today-slot', role: 'region', 'aria-label': 'Today', hidden: true }),
       h('div', { class: 'sup-banner measure', id: 'sup-banner', hidden: true }),
       h('header', { class: 'step-head measure' },
         h('h1', { class: 'step-title', id: 'step-title', tabindex: '-1' }),
         h('div', { class: 'step-meta', id: 'step-meta' })),
-      h('section', { class: 'stage-area', id: 'stage-area', 'aria-label': 'Current activity' },
+      h('div', { class: 'teacher measure', id: 'teacher-line', hidden: true }),
+      h('section', { class: 'stage-area', id: 'stage-area', 'aria-label': 'Current activity', onpointerdown: () => { if (S.today) markTodaySeen(); } },
         h('div', { id: 'stage-media' }),
         h('div', { class: 'stage-resizer', id: 'stage-resizer', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Resize the stage', 'aria-valuemin': '160', 'aria-valuemax': '900', 'aria-valuenow': '400', tabindex: '0', hidden: true }),
         h('div', { class: 'stage-body measure', id: 'stage-body' })),
+      h('div', { class: 'teacher measure', id: 'teacher-after', hidden: true }),
+      voice ? h('div', { class: 'voice-strip measure', id: 'voice-strip', hidden: true, onclick: () => voice.interrupt() },
+        h('strong', { id: 'voice-state', role: 'status' }), h('span', { id: 'voice-text' }), h('span', { id: 'voice-actions' })) : null,
+      h('form', { class: 'reply measure', id: 'reply-slot', onsubmit: sendReply },
+        h('input', { type: 'text', id: 'reply-text', maxlength: '4000', autocomplete: 'off', enterkeyhint: 'send', placeholder: 'Reply or ask…', 'aria-label': 'Reply or ask', title: 'Saved to your study plan, pinned to this step.', dataset: { fk: 'reply-text' } }),
+        h('button', { type: 'submit', class: 'btn', dataset: { fk: 'reply-send' } }, 'Send'),
+        talkButton('talk-reply')),
       h('nav', { class: 'step-nav measure', id: 'step-nav', 'aria-label': 'Step navigation' }),
       h('div', { class: 'measure', id: 'ask-slot' }),
       h('div', { class: 'measure', id: 'ask-status' }),
@@ -1999,6 +2528,7 @@
         S.quizBusy.delete(key);
       }
       await sync({ force: true });
+      if (out && !opId && lectureId === S.lectureId) voiceGraded(quizId, out);
       if (onSubmitted && out) await onSubmitted(out);
       reopenDetail();
     };
@@ -2086,6 +2616,7 @@
       type: 'button', class: 'btn btn-primary btn-small', disabled: solved || busy || pick === null || pick === undefined || pick === '',
       onclick: submitNow,
     }, solved ? 'Answered' : res ? 'Try again' : 'Check answer');
+    card.submitNow = submitNow;
     add(card, h('div', { class: 'card-foot' }, submit,
       res && res.attempts ? h('span', { class: 'muted small' }, plural(res.attempts, 'attempt')) : null,
       h('span', { class: 'spacer' }), footer || null));
@@ -2290,6 +2821,7 @@
           logClientAction('prediction_submit', { lecture_id: S.lectureId, segment_id: seg.segment_id, label: `Predicted on ${seg.segment_id}` });
           refreshStep();
           renderOutline();
+          voiceRevealed(seg);
         },
       }, 'Commit prediction & reveal');
       const ta = h('textarea', {
@@ -2321,6 +2853,7 @@
                 savePredictionRecord(seg, { text: '', confidence: null, committed: false, skipped: true, at: new Date().toISOString() });
                 refreshStep();
                 renderOutline();
+                voiceRevealed(seg);
               },
             }, 'Skip & show'))),
         h('div', { class: 'gate-locked', id: 'prediction-locked-notice' }, 'Explanation hidden until you commit a prediction or choose Skip & show.'));
@@ -2345,6 +2878,759 @@
           type: 'button', class: 'btn btn-small', id: 'pred-ask', dataset: { fk: 'pred-ask' },
           onclick: () => openAsk(null, askText),
         }, 'Ask tutor about my prediction'))));
+  }
+
+  // ---------------------------------------------------------------------
+  // The teacher's line, the Today card and the reply field
+  // ---------------------------------------------------------------------
+  /* pure:teacher */
+  const conceptNames = (course, ids) => {
+    const all = (course && course.concept_graph && course.concept_graph.concepts) || [];
+    const names = ids.map((id) => `**${(all.find((c) => c.concept_id === id) || { title: id }).title}**`);
+    const shown = names.slice(0, 3);
+    if (names.length > 3) return `${shown.join(', ')} and ${names.length - 3} more`;
+    return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0];
+  };
+  /** Check ids of a quiz step that the learner is shown. */
+  const checksOf = (seg, lecture) => (seg.kind === 'quiz' ? (seg.content.quiz_ids || []).filter((id) => lecture.quiz_visibility[id]) : []);
+  /**
+   * One line in the teacher's voice for a step, from authored fields and learner
+   * state only, or null when there is nothing true and useful to say. `after`
+   * marks a line that belongs below the step (it talks about what is above it).
+   */
+  function teacherLine(seg, lecture, course) {
+    if (!seg || !lecture) return null;
+    const b = lecture.base;
+    const segs = b.segments;
+    const i = segs.findIndex((s) => s.segment_id === seg.segment_id);
+    if (i === 0 && !lecture.is_supplemental) {
+      const parts = new Set(segs.map((s) => (s.objective_ids || [])[0]).filter(Boolean)).size;
+      const pause = segs.some((s) => s.kind === 'break') ? ', with a break in the middle' : '';
+      return { text: `Lesson ${b.number}: ${plain(b.short_title || b.title)}. About ${b.duration_min} minutes${parts > 1 ? ` in ${parts} parts` : ''}${pause}. Stop whenever you like; I'll keep your place.` };
+    }
+    if (seg.kind === 'quiz') {
+      const ids = checksOf(seg, lecture);
+      if (!ids.length) return null;
+      const results = ids.map((id) => lecture.quiz_results[id]);
+      if (results.every(Boolean)) {
+        const right = results.filter((r) => r.correct).length;
+        return { after: true, text: `${right} of ${ids.length}. ${right === ids.length ? 'On we go.' : 'The explanations above are worth a second read.'}` };
+      }
+      return { text: `Let's see what stuck: ${ids.length === 1 ? 'one quick check' : `${ids.length} quick checks`}.` };
+    }
+    if (seg.kind === 'exercise') {
+      const labs = segs.filter((s) => s.kind === 'exercise');
+      const ex = b.exercises.find((e) => e.exercise_id === seg.content.exercise_id);
+      if (!ex) return null;
+      return { text: `Lab ${labs.findIndex((s) => s.segment_id === seg.segment_id) + 1} of ${labs.length}: ${plain(ex.title)}${ex.est_min ? `, about ${ex.est_min} minutes in class` : ''}.` };
+    }
+    if (seg.kind === 'reading') {
+      const met = new Set(segs.slice(0, i).flatMap((s) => s.concept_ids || []));
+      const fresh = (seg.concept_ids || []).filter((id) => !met.has(id));
+      if (!fresh.length) return null;
+      const covers = (s) => checksOf(s, lecture).flatMap((id) => {
+        const q = b.quizzes.find((x) => x.quiz_id === id);
+        return q ? q.concept_ids || [q.concept_id] : [];
+      });
+      const k = segs.findIndex((s, n) => n > i && covers(s).some((id) => fresh.includes(id)));
+      const checked = k < 0 ? '' : k === i + 1 && fresh.every((id) => covers(segs[k]).includes(id))
+        ? ' The check right after this covers what is new here.' : ` I'll check you on it at step ${k + 1}.`;
+      return { text: `This is where you meet ${conceptNames(course, fresh)}.${checked}` };
+    }
+    return null;
+  }
+
+  const REVIEW_TYPES = new Set(['insert_bridge_card', 'insert_pop_question', 'add_warmup_review', 'add_prereq_gate']);
+  /**
+   * What the Today card says and offers, from /api/course and /api/lecture:
+   * `{ text, primary, quiet }`, each button `{ label, go, id }`.
+   */
+  function todayPlan(course, lecture, lectureId, segmentId, stepTitle) {
+    const b = lecture.base;
+    const segs = b.segments;
+    const i = Math.max(0, segs.findIndex((s) => s.segment_id === segmentId));
+    const done = new Set(lecture.segments_done || []);
+    const road = course.roadmap || [];
+    const name = lecture.is_supplemental ? 'this added lesson' : lectureId;
+    const titleOf = (l) => plain(l.short_title || l.title);
+    const due = course.fsrs_due_count || 0;
+    const progress = Object.values((course.learner_state && course.learner_state.lecture_progress) || {});
+    const started = Boolean(course.learner_state.current && course.learner_state.current.lecture_id) || progress.some((p) => (p.segments_done || []).length);
+    const finished = segs.length > 0 && segs.every((s) => done.has(s.segment_id));
+    const atEnd = finished || (i > 0 && i === segs.length - 1);
+    const next = atEnd && !lecture.is_supplemental ? road[road.findIndex((l) => l.lecture_id === lectureId) + 1] : null;
+    const ahead = next && next.status === 'full' ? next : null;
+
+    const text = [];
+    let primary = { label: lecture.is_supplemental ? 'Continue' : `Continue ${lectureId}`, go: 'step', id: segs[i].segment_id };
+    if (!started) {
+      text.push(`This course is ${plural(road.length, 'lesson')}. We start with ${name}: ${titleOf(b)}, about ${b.duration_min} minutes.`);
+      primary.label = `Start ${lectureId}`;
+    } else if (atEnd) {
+      text.push(`You ${finished ? 'finished' : 'reached the end of'} ${name}.`);
+      if (ahead) {
+        text.push(`Next is ${ahead.lecture_id}: ${titleOf(ahead)}.`);
+        primary = { label: `Start ${ahead.lecture_id}`, go: 'lecture', id: ahead.lecture_id };
+      } else if (next) text.push(`${next.lecture_id} is planned but not available yet.`);
+      else if (finished && !lecture.is_supplemental) text.push('That is the last lesson of the course.');
+    } else {
+      const left = segs.slice(i).filter((s) => !done.has(s.segment_id)).reduce((n, s) => n + s.duration_min, 0);
+      text.push(`Welcome back. You stopped at step ${i + 1} of ${segs.length} in ${name}, on "${plain(stepTitle(segs[i]))}".`);
+      if (left) text.push(`${plural(left, 'minute')} of this lesson remain${left === 1 ? 's' : ''}.`);
+    }
+
+    const quiet = [];
+    const open = (lecture.overlay.ops || []).filter((o) => o.status === 'active' && REVIEW_TYPES.has(o.type) && o.est_min > 0);
+    if (due) {
+      text.push(`${plural(due, 'question')} ${due === 1 ? 'is' : 'are'} due for review.`);
+      quiet.push({ label: `Review first · ${plural(due, 'question')}`, go: 'due' });
+    } else if (open.length) {
+      const concept = open[0].payload && open[0].payload.concept_id;
+      const mine = concept ? open.filter((o) => o.payload && o.payload.concept_id === concept) : [open[0]];
+      const min = mine.reduce((n, o) => n + o.est_min, 0);
+      text.push(`Your review${concept ? ` of ${conceptNames(course, [concept])}` : ''} is still open (${min} min).`);
+      quiet.push({ label: `Review first · ${min} min`, go: 'review', id: open[0].op_id });
+    }
+    // Checks already passed over; at the end of a lesson that is all of them.
+    const skipped = (started ? segs.slice(0, atEnd ? segs.length : i) : [])
+      .map((s) => ({ s, n: checksOf(s, lecture).filter((id) => !lecture.quiz_results[id]).length }))
+      .filter((x) => x.n);
+    const checks = skipped.reduce((n, x) => n + x.n, 0);
+    if (checks) quiet.push({ label: checks === 1 ? 'Do the skipped check' : `Do the ${checks} checks`, go: 'step', id: skipped[0].s.segment_id });
+    return { text: text.join(' '), primary, quiet };
+  }
+  /* pure:end */
+
+  const todayKey = () => `ls.today.${S.seriesId || 'course'}`;
+  function todaySeen() {
+    try { return window.sessionStorage.getItem(todayKey()) === '1'; } catch { return false; }
+  }
+  function markTodaySeen() {
+    try { window.sessionStorage.setItem(todayKey(), '1'); } catch { /* storage unavailable */ }
+  }
+  /** The card is for opening a session: once the learner moves or answers, it does not come back. */
+  function endToday() {
+    if (!S.today) return;
+    S.today = false;
+    markTodaySeen();
+    const slot = $('today-slot');
+    if (slot) { clear(slot); slot.hidden = true; }
+    renderTeacherLine();
+  }
+  async function takeToday({ go, id }) {
+    endToday();
+    if (go === 'due') {
+      setLayout('gaps');
+      await loadFsrsDue();
+      renderGaps();
+      const section = $('fsrs-section');
+      if (section) section.scrollIntoView();
+      return;
+    }
+    if (go === 'review') { showOp(id); return; }
+    if (go === 'lecture') await studyLecture(id);
+    else goStep(id);
+    const title = $('step-title');
+    if (title) title.focus({ preventScroll: true });
+  }
+  function renderToday() {
+    const slot = $('today-slot');
+    if (!slot) return;
+    clear(slot);
+    slot.hidden = !S.today || !currentSegment() || Boolean(S.detour);
+    if (slot.hidden) return;
+    const plan = todayPlan(S.course, S.lecture, S.lectureId, S.segmentId, stepDisplayTitle);
+    const button = (a, cls, fk) => h('button', { type: 'button', class: cls, dataset: { fk }, onclick: () => takeToday(a) }, a.label);
+    add(slot, h('div', { class: 'teacher' }, inline(plan.text, h('p')), h('span', { class: 'teacher-tag' }, 'from the course')),
+      h('div', { class: 'today-actions' }, button(plan.primary, 'btn btn-primary btn-large', 'today-go'),
+        plan.quiet.map((a, k) => button(a, 'btn btn-ghost btn-large', `today-quiet-${k}`))));
+  }
+  function renderTeacherLine() {
+    const before = $('teacher-line');
+    const after = $('teacher-after');
+    if (!before || !after) return;
+    const seg = currentSegment();
+    // One voice at a time: not under the Today card, on an optional review, or where a prediction is still hidden.
+    const line = S.today || S.detour || (seg && isPredictionGated(seg)) ? null : teacherLine(seg, S.lecture, S.course);
+    for (const [el, on] of [[before, line && !line.after], [after, line && line.after]]) {
+      clear(el);
+      el.hidden = !on;
+      if (on) add(el, inline(line.text, h('p')), h('span', { class: 'teacher-tag' }, speakerButton(line.text, `speak-${el.id}`), 'from the course'));
+    }
+    voicePage();
+  }
+  /** The field under the step: the same pinned ask as "Ask about this", sent at once. */
+  function sendReply(e) {
+    e.preventDefault();
+    const input = $('reply-text');
+    const text = input.value.trim();
+    if (!text || S.ask || !base()) return;
+    endToday();
+    pauseMedia();
+    S.ask = newAsk(null, text);
+    input.value = '';
+    renderAsk();
+    submitAsk();
+  }
+
+  /* pure:voice */
+  const SUPERS = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', 'ⁿ': 'n', 'ᵀ': 'T', 'ᵈ': 'd', 'ᵏ': 'k', 'ᵐ': 'm' };
+  const SUBS = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9', 'ᵢ': 'i', 'ⱼ': 'j', 'ₖ': 'k', 'ₗ': 'l', 'ₘ': 'm', 'ₙ': 'n', 'ₜ': 't' };
+  const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  const numberWord = (n) => NUMBER_WORDS[n] || n;
+  const power = (p) => (p === '2' ? 'squared' : p === '3' ? 'cubed' : p === 'T' ? 'transpose' : p === '-1' ? 'inverse' : `to the ${p.startsWith('-') ? `minus ${numberWord(p.slice(1))}` : numberWord(p)}`);
+  const SYMBOL_WORDS = { '·': 'times', '×': 'by', '≈': 'is about', '≤': 'at most', '≥': 'at least', '≠': 'is not', '→': 'to', '=': 'equals', '−': 'minus', '∇': 'gradient of', '∈': 'in', '√': 'square root of', 'Σ': 'sum of', '∑': 'sum of', '∂': 'd', 'ℝ': 'R', '‖': '', '&': 'and' };
+  const UNIT_WORDS = { KB: 'kilobytes', MB: 'megabytes', GB: 'gigabytes', TB: 'terabytes', PB: 'petabytes' };
+  const SCALE_WORDS = { M: 'mega', G: 'giga', T: 'tera', P: 'peta', E: 'exa' };
+
+  /** Unicode maths and course shorthand in running text. */
+  function spokenSymbols(text) {
+    return text
+      .replace(/\bL0?(\d+)\.S0?(\d+)\b/g, 'step $2')
+      .replace(/\bL0?(\d{1,2})\b(?!\.)/g, (m, n) => (/^L\d\d$/.test(m) ? `lesson ${n}` : m))
+      .replace(/\b([MGTPE])FLOPs?\/s\b/g, (_, s) => `${SCALE_WORDS[s]}flops per second`)
+      .replace(/\b([MGTPE])FLOPs?\b/g, (_, s) => `${SCALE_WORDS[s]}flops`)
+      .replace(/\b([KMGTP]B)\/s\b/g, (_, u) => `${UNIT_WORDS[u]} per second`)
+      .replace(/\b([KMGTP]B)\b/g, (_, u) => UNIT_WORDS[u])
+      .replace(/(\d)B\b/g, '$1 billion')
+      .replace(/(\d)M\b/g, '$1 million')
+      .replace(/\bO\(([^()]*)\)/g, 'order $1')
+      .replace(/∂\s*([A-Za-zℝ][₀-₉ᵢⱼₖₗₘₙₜ]*)\s*\/\s*∂\s*/g, 'd $1 by d ')
+      .replace(/ℝ([⁰-⁹ⁿᵐᵈᵏ]+)/g, (_, p) => `R ${[...p].map((c) => SUPERS[c]).join('')}`)
+      .replace(/(\b10)?([⁻⁰¹²³⁴⁵⁶⁷⁸⁹ⁿᵀᵈᵏᵐ]+)/g, (_, ten, p) => `${ten ? 'ten' : ''} ${power([...p].map((c) => SUPERS[c]).join(''))} `)
+      .replace(/[₀-₉ᵢⱼₖₗₘₙₜ]/g, (c) => ` ${SUBS[c]}`)
+      .replace(/[·×≈≤≥≠→=−∇∈√Σ∑∂ℝ‖&]/g, (c) => ` ${SYMBOL_WORDS[c]} `);
+  }
+  /** `$…$` TeX in words, or "the formula on screen" when it is not one of the simple shapes. */
+  function spokenTex(tex) {
+    const giveUp = 'the formula on screen';
+    const count = (tex.replace(/[{}_^\s]/g, ' ').match(/\\[A-Za-z]+|[A-Za-z]|\d+|[^\s\\]/g) || []).length;
+    if (count > 12) return giveUp;
+    const s = tex
+      .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, ' $1 over $2 ')
+      .replace(/\\sum_\{?(\w)\}?/g, ' the sum over $1 of ')
+      .replace(/\\cdot/g, ' times ').replace(/\\times/g, ' by ').replace(/\\approx/g, ' is about ')
+      .replace(/\\leq?(?![a-z])/g, ' at most ').replace(/\\geq?(?![a-z])/g, ' at least ').replace(/\\neq/g, ' is not ')
+      .replace(/\^\{?(-?\w+)\}?/g, (_, p) => ` ${power(p)} `)
+      .replace(/_\{?(\w+)\}?/g, (_, p) => ` ${p.split('').join(' ')} `)
+      .replace(/=/g, ' equals ').replace(/\+/g, ' plus ').replace(/-/g, ' minus ').replace(/[{}]/g, ' ');
+    return /^[A-Za-z0-9\s.,()]*$/.test(s) ? s.replace(/\s+/g, ' ').trim() : giveUp;
+  }
+  /** Inline code in words. */
+  function spokenCode(code) {
+    if (code.length > 24) return 'the code on screen';
+    return code
+      .replace(/([A-Za-z_][\w.]*)\(([^()]*)\)/g, (_, f, args) => (args.trim() ? `${f} of ${args}` : f))
+      .replace(/\.(?=[A-Za-z_])/g, ' dot ')
+      .replace(/_/g, ' ')
+      .replace(/[^\p{L}\p{N}\s.]/gu, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  /** One paragraph, heading or list item as speakable text. `ids` are concept ids, which are never read. */
+  function spokenInline(text, ids) {
+    const kept = [];
+    const keep = (said) => `\u0001${kept.push(said) - 1}\u0001`;
+    const isId = (t) => Boolean(ids && ids.has(t)) || /^(L\d\d\.(R?Q|EX|O)\d+|Q-[\w-]+|G-[\w-]+|P-[\w-]+)$/.test(t);
+    let s = String(text)
+      .replace(/`([^`]*)`/g, (_, c) => (isId(c) ? '' : /^L\d\d(\.S\d+)?$/.test(c) ? c : keep(spokenCode(c))))
+      .replace(/\$\$?([^$]+)\$\$?/g, (_, t) => keep(spokenTex(t)))
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\bhttps?:\/\/[^\s)]*[^\s).,;:!?]/g, 'a link on screen')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/(^|[^\w*])\*([^*\s][^*]*?)\*(?![\w*])/g, '$1$2')
+      .replace(/\bfrom the course\b/gi, '')
+      .replace(/(^|·)\s*[\d,.]+k? tokens( (in|out))?\s*(?=$|·)/g, '')
+      .replace(/\b(L\d\d\.(R?Q|EX|O)\d+|[QGP]-[a-z0-9]+(-[a-z0-9]+)+)\b/g, '')
+      .replace(/\b[a-z]+\.[a-z][a-z0-9_]*\b/g, (m) => (ids && ids.has(m) ? '' : m));
+    s = spokenSymbols(s.replace(/\b([A-Za-z]+)_(?=[A-Za-z])/g, '$1 '));
+    return s.replace(/\u0001(\d+)\u0001/g, (_, i) => kept[Number(i)])
+      .replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').replace(/ ([.,;:?!])/g, '$1').trim();
+  }
+  /** Teacher text (Markdown) as the sentences to speak. The screen text is unchanged. */
+  function spokenForm(text, ids) {
+    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let para = [];
+    let afterCode = false;
+    const push = (block) => {
+      for (const s of block.split(/(?<=[.?!:])\s+/)) if (/[\p{L}\p{N}]/u.test(s)) out.push(s);
+    };
+    const flush = () => { if (para.length) { push(spokenInline(para.join(' '), ids)); para = []; afterCode = false; } };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line.startsWith('```')) {
+        flush();
+        for (i += 1; i < lines.length && !lines[i].trim().startsWith('```'); i++);
+        if (!afterCode) out.push('See the code on screen.');
+        afterCode = true;
+        continue;
+      }
+      if (!line) { flush(); continue; }
+      const table = parseTable(lines, i);
+      if (table) {
+        flush();
+        out.push(`There is a table on screen: ${table.head.map((c) => spokenInline(c, ids)).join(', ')}, ${table.rows.length} ${table.rows.length === 1 ? 'row' : 'rows'}.`);
+        afterCode = false;
+        i = table.end - 1;
+        continue;
+      }
+      const own = line.match(/^(?:#{1,6}|[-*]|\d+[.)])\s+(.*)$/);
+      if (own) { flush(); para = [own[1]]; flush(); } else para.push(line);
+    }
+    flush();
+    return out;
+  }
+
+  const COMMANDS = {
+    next: 'next', continue: 'next', back: 'back', repeat: 'repeat', 'read the page': 'read', stop: 'stop', pause: 'pause',
+    'that lost me': 'lost', check: 'check', commit: 'commit', 'just show me': 'show', 'say it again': 'again',
+    low: 'confidence', medium: 'confidence', high: 'confidence',
+  };
+  const ORDINALS = ['first', 'second', 'third', 'fourth'];
+  /** What recognisers write for a spoken letter. Only trusted while a question is waiting. */
+  const LOOSE_LETTERS = { ay: 'a', eh: 'a', be: 'b', bee: 'b', see: 'c', sea: 'c', dee: 'd' };
+  /** The command an utterance is, as a whole, or null when it is a message. */
+  function matchCommand(utterance, { question = false } = {}) {
+    let said = String(utterance || '').toLowerCase().replace(/[.,!?;:"]/g, ' ').replace(/\s+/g, ' ').trim();
+    const filler = /^(please|okay|the) | (please|okay|the)$/;
+    while (filler.test(said)) said = said.replace(filler, '');
+    if (Object.hasOwn(COMMANDS, said)) return { name: COMMANDS[said], said };
+    const choice = said.match(/^(?:(?:option|answer) )?([a-z]+)$/);
+    if (!choice) return null;
+    const word = question && Object.hasOwn(LOOSE_LETTERS, choice[1]) ? LOOSE_LETTERS[choice[1]] : choice[1];
+    const index = /^[a-d]$/.test(word) ? 'abcd'.indexOf(word) : ORDINALS.indexOf(word);
+    return index < 0 ? null : { name: 'choice', said, index };
+  }
+
+  const VOICE_ERRORS = {
+    'not-allowed': 'Microphone access is off for this page. You can still type.',
+    'service-not-allowed': 'Microphone access is off for this page. You can still type.',
+    network: 'Speech recognition needs a connection in this browser. You can still type.',
+    'audio-capture': 'Voice ended: no microphone is available.',
+  };
+  /**
+   * The turn-based voice session: listen, act, speak, listen again. The
+   * recogniser is never running while anything is spoken. `host` does the
+   * work on the page: context(), run(cmd), draft(text) → send(), dictate(text),
+   * blocked() → 'hidden' | 'media' | null, style(utterance), changed().
+   */
+  function createVoice({ Recognition, synth, Utterance, timers, host }) {
+    const v = { session: false, state: 'off', caption: '', heard: '', note: '', local: false };
+    let rec = null;
+    let listening = 0;
+    let speaking = 0;
+    let silent = 0;
+    let pending = null;
+    let timer = null;
+    let last = [];
+    let current = null; // some engines drop the end event of an utterance nothing refers to
+    const set = (state, patch) => { Object.assign(v, { state }, patch); host.changed(); };
+    const mute = () => {
+      listening += 1;
+      const r = rec;
+      rec = null;
+      if (r) { try { r.abort(); } catch { /* already stopped */ } }
+    };
+    const hush = () => { speaking += 1; current = null; if (synth) synth.cancel(); };
+    const drop = () => { if (pending) { timers.clearTimeout(timer); pending = null; } };
+    const end = (note = '') => {
+      drop(); mute(); hush();
+      v.session = false; silent = 0;
+      set('off', { caption: '', heard: '', note });
+    };
+    const pause = (why) => {
+      drop(); mute(); hush();
+      v.media = why === 'media';
+      set('paused', { caption: v.media ? 'Paused while the clip plays.' : '' });
+    };
+    function listen() {
+      mute();
+      if (!v.session) { set('off', { caption: '' }); return; }
+      const why = host.blocked();
+      if (why === 'hidden') { end('Voice ended when you left the tab.'); return; }
+      if (why) { pause(why); return; }
+      const mine = listening;
+      let final = '';
+      const r = new Recognition();
+      r.lang = 'en-US';
+      r.interimResults = true;
+      r.continuous = false;
+      if (v.local) r.processLocally = true;
+      r.onresult = (e) => {
+        if (mine !== listening) return;
+        let interim = '';
+        final = '';
+        for (const result of Array.from(e.results)) {
+          if (result.isFinal) final += result[0].transcript; else interim += result[0].transcript;
+        }
+        set('listening', { heard: (final + interim).trim() });
+      };
+      r.onerror = (e) => {
+        if (mine !== listening || e.error === 'no-speech' || e.error === 'aborted') return;
+        end(VOICE_ERRORS[e.error] || 'Voice ended: speech recognition failed. You can still type.');
+      };
+      r.onend = () => {
+        if (mine !== listening) return;
+        rec = null;
+        const text = final.trim();
+        if (text) { silent = 0; heard(text); return; }
+        silent += 1;
+        if (silent >= 2) end('Voice ended: nobody spoke.');
+        else say(["I didn't hear anything."], { remember: false });
+      };
+      rec = r;
+      set('listening', { caption: '' });
+      try { r.start(); } catch { end('Voice could not start the microphone. You can still type.'); }
+    }
+    function say(sentences, { remember = true } = {}) {
+      if (v.state === 'paused' || v.state === 'sending') return;
+      const why = host.blocked();
+      if (why) { if (v.session) { if (why === 'media') pause(why); else end('Voice ended when you left the tab.'); } return; }
+      mute(); hush();
+      const mine = speaking;
+      const list = sentences.filter(Boolean);
+      if (remember && list.length) last = list;
+      let i = 0;
+      const done = () => { if (v.session) listen(); else set('off', { caption: '' }); };
+      const next = () => {
+        if (mine !== speaking) return;
+        if (i >= list.length || !synth || !Utterance) { done(); return; }
+        const u = new Utterance(list[i]);
+        i += 1;
+        host.style(u);
+        u.onend = next;
+        u.onerror = () => { if (mine === speaking) done(); };
+        current = u;
+        set('speaking', { caption: u.text });
+        synth.speak(current);
+      };
+      next();
+    }
+    async function after(work) {
+      set('thinking', { caption: '' });
+      const reply = await work();
+      // Something else may have spoken, paused or ended while this was working.
+      if (v.session && v.state === 'thinking') { if (reply) say(reply); else listen(); }
+    }
+    function heard(text) {
+      v.note = '';
+      const context = host.context();
+      const cmd = matchCommand(text, context);
+      if (cmd) {
+        v.heard = `Heard: ${cmd.said}`;
+        if (cmd.name === 'pause') pause('asked');
+        else if (cmd.name === 'stop') { hush(); listen(); } else if (cmd.name === 'repeat') say(last.length ? last : ['There is nothing to repeat yet.']);
+        else after(() => host.run(cmd));
+        return;
+      }
+      if (context.gate) {
+        host.dictate(text);
+        say([`I have: "${text}".`, 'Say commit, or say it again.']);
+        return;
+      }
+      pending = host.draft(text);
+      set('sending', { heard: text, caption: '' });
+      timer = timers.setTimeout(() => {
+        const send = pending;
+        pending = null;
+        if (send) after(send);
+      }, 1000);
+    }
+    return Object.assign(v, {
+      say,
+      listen,
+      end,
+      start() { v.session = true; silent = 0; v.note = ''; v.heard = ''; set('thinking', { caption: '' }); },
+      cancel() { drop(); listen(); },
+      resume() { if (v.state === 'paused') { v.state = 'thinking'; listen(); } },
+      interrupt() { if (v.state === 'speaking') { hush(); if (v.session) listen(); else set('off', { caption: '' }); } },
+      /** Called on a short timer and on visibility and player events. */
+      check() {
+        const why = host.blocked();
+        if (why === 'hidden') { if (v.session) end('Voice ended when you left the tab.'); else v.interrupt(); return; }
+        if (why === 'media') {
+          if (!v.session) v.interrupt();
+          else if (v.state !== 'paused') pause(why);
+          return;
+        }
+        if (v.state === 'paused' && v.media) v.resume();
+      },
+    });
+  }
+  /* pure:end */
+
+  // ---------------------------------------------------------------------
+  // Voice: read aloud and Talk, with the browser's own speech services
+  // ---------------------------------------------------------------------
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const SYNTH = window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null;
+  const CAN_TALK = VIEW === 'studio' && Boolean(Recognition);
+  const CAN_READ = VIEW === 'studio' && Boolean(SYNTH);
+  const PRIVACY_REMOTE = 'Your browser turns your voice into text. Some browsers send the audio to their maker to do this (Chrome sends it to Google). Learning Studio keeps no recording.';
+  const PRIVACY_LOCAL = 'Your voice is turned into text on this device. No recording is kept.';
+  const VOICE_STATE = { listening: 'Listening', sending: 'Sending', thinking: 'Thinking', speaking: 'Speaking', paused: 'Paused' };
+  const voicePrefs = (() => {
+    const prefs = { readAloud: false, voice: '', rate: 1 };
+    try { Object.assign(prefs, JSON.parse(window.sessionStorage.getItem('ls.voice') || '{}')); } catch { /* storage unavailable */ }
+    return prefs;
+  })();
+  function saveVoicePrefs() {
+    try { window.sessionStorage.setItem('ls.voice', JSON.stringify(voicePrefs)); } catch { /* storage unavailable */ }
+  }
+  /** English voices; the ones that work without a connection first. */
+  const englishVoices = () => (SYNTH && SYNTH.getVoices ? SYNTH.getVoices().filter((x) => /^en([-_]|$)/i.test(x.lang)) : [])
+    .sort((a, b) => Number(b.localService) - Number(a.localService));
+  const spoken = (text) => spokenForm(text, new Set(((S.course && S.course.concept_graph && S.course.concept_graph.concepts) || []).map((c) => c.concept_id)));
+
+  /** The first check on this step that has not been tried. */
+  function currentQuestion() {
+    const seg = currentSegment();
+    if (!seg || S.detour || seg.kind !== 'quiz') return null;
+    const ids = checksOf(seg, S.lecture);
+    const i = ids.findIndex((id) => !S.lecture.quiz_results[id] && !S.quizLast.has(quizKey(S.lectureId, id)));
+    const q = i < 0 ? null : base().quizzes.find((x) => x.quiz_id === ids[i]);
+    return q ? { q, n: i + 1, of: ids.length, key: quizKey(S.lectureId, q.quiz_id) } : null;
+  }
+  const gatedStep = () => { const seg = currentSegment(); return seg && !S.detour && isPredictionGated(seg) ? seg : null; };
+  const letter = (i) => 'ABCDEFGH'[i];
+  function choiceSpeech(text, i) {
+    const said = spoken(text).join(' ');
+    return !said || /^the (code|formula) on screen\.?$/.test(said) ? `${letter(i)} is on screen.` : `${letter(i)}: ${said.replace(/[.]$/, '')}.`;
+  }
+  const questionSpeech = (c) => (c ? [`Check ${c.n} of ${c.of}.`, ...spoken(c.q.prompt), ...(c.q.choices || []).map(choiceSpeech)] : []);
+  /** What is said when a step opens. Nothing here is hidden on screen. */
+  function pageSpeech(session) {
+    const seg = currentSegment();
+    if (!seg || S.detour) return [];
+    if (gatedStep()) return [...spoken(seg.prediction.prompt_md), "What's your guess?"];
+    const line = teacherLine(seg, S.lecture, S.course);
+    const out = line ? spoken(line.text) : session ? spoken(stepDisplayTitle(seg)) : [];
+    out.push(...questionSpeech(currentQuestion()));
+    if (session && (seg.kind === 'video' || seg.kind === 'manim')) out.push(...spoken(seg.content.notes_md), "I'll wait while it plays.");
+    else if (session && (seg.kind === 'reading' || seg.kind === 'paper') && S.talkPages < 2) {
+      S.talkPages += 1;
+      out.push("It's on screen.", "Say 'read the page' to hear it, or 'next' when you're ready.");
+    }
+    return out;
+  }
+  /** Runs when the teacher's line is painted: speaks a newly opened step once. */
+  function voicePage() {
+    if (!voice || S.today) return;
+    const key = `${S.seriesId}|${S.lectureId}|${S.segmentId}|${Boolean(S.detour)}`;
+    if (key === S.spokenPage) return;
+    S.spokenPage = key;
+    if (voice.session || voicePrefs.readAloud) voice.say(pageSpeech(voice.session));
+    else voice.interrupt();
+  }
+  function voiceGraded(quizId, out) {
+    const seg = currentSegment();
+    if (!voice || !(voice.session || voicePrefs.readAloud) || !seg || S.detour || !(seg.content.quiz_ids || []).includes(quizId)) return;
+    const next = currentQuestion();
+    const line = next ? null : teacherLine(seg, S.lecture, S.course);
+    voice.say([out.correct ? 'Correct.' : 'Not quite.', ...spoken(out.explanation), ...(next ? questionSpeech(next) : line ? spoken(line.text) : [])]);
+  }
+  function voiceRevealed(seg) {
+    if (!voice || !(voice.session || voicePrefs.readAloud) || !seg.prediction.expected_key_idea_md) return;
+    voice.say(['Here is the key idea.', ...spoken(seg.prediction.expected_key_idea_md)]);
+  }
+
+  /** Puts a spoken question in the ask box and returns the send, pinned to where it was said. */
+  function voiceDraft(text) {
+    const ask = newAsk(null, text);
+    const input = $('reply-text');
+    if (S.ask && !S.ask.question_id && !S.ask.busy) { S.ask.text = text; renderAsk(); } else if (input) input.value = text;
+    return async () => {
+      if (S.ask && (S.ask.busy || S.ask.question_id)) return ['I am still on your last question.', 'This one is still in the box.'];
+      endToday();
+      pauseMedia();
+      S.ask = ask;
+      if (input) input.value = '';
+      renderAsk();
+      await submitAsk();
+      const item = S.asked.find((x) => x.request_id === ask.request_id);
+      if (!item) return ["That didn't save.", 'Your words are still in the box.'];
+      const record = item.local && item.local.record;
+      const concept = record && record.concept_id ? conceptById(record.concept_id) : null;
+      if (!concept) return ['I looked for course concepts in that and found none.'];
+      // An explanation could answer a check, or a prediction, that is still waiting.
+      return [`I matched that to ${concept.title}.`, ...(currentQuestion() || gatedStep() ? [] : spoken(concept.remedial_bridge_summary).slice(0, 2))];
+    };
+  }
+  /** A spoken command, done the way the matching button does it. Returns what to say, if anything. */
+  async function voiceRun(cmd) {
+    const seg = currentSegment();
+    const gate = gatedStep();
+    const c = currentQuestion();
+    if (!seg) return ['There is nothing to do on this page.'];
+    if (cmd.name === 'next' || cmd.name === 'back') {
+      const to = neighbor(cmd.name === 'next' ? 1 : -1);
+      if (!to) return [cmd.name === 'next' ? 'That was the last step.' : 'This is the first step.'];
+      goStep(to.segment_id, { focus: false });
+    } else if (cmd.name === 'read') {
+      if (gate) return ['Commit a guess first, or say just show me.'];
+      if (c) return questionSpeech(c);
+      const ex = seg.kind === 'exercise' ? base().exercises.find((e) => e.exercise_id === seg.content.exercise_id) : null;
+      const said = spoken(ex ? `${ex.brief_md || ''}\n\n${ex.done_when_md || ''}` : seg.content.body_md || seg.content.excerpt_md || seg.content.notes_md);
+      return said.length ? said : ['There is nothing more to read here.'];
+    } else if (cmd.name === 'lost') {
+      return voiceDraft('That lost me.')();
+    } else if (cmd.name === 'choice') {
+      if (!c || !(c.q.choices || [])[cmd.index]) return [c ? 'There is no such choice here.' : 'There is no check to answer here.'];
+      S.quizPick.set(c.key, cmd.index);
+      refreshStep();
+      const short = spoken(c.q.choices[cmd.index]).join(' ').split(' ').slice(0, 8).join(' ').replace(/[.,:;]$/, '');
+      const hint = S.sureHint === S.lectureId ? [] : ['You can also say how sure you are: low, medium or high.'];
+      S.sureHint = S.lectureId;
+      return [`${letter(cmd.index)}: ${short}.`, 'Say check, or pick another.', ...hint];
+    } else if (cmd.name === 'confidence') {
+      if (c) S.quizConf.set(c.key, cmd.said);
+      else if (gate) S.predConf.set(predKey(gate), cmd.said);
+      else return ['There is nothing to rate right now.'];
+      refreshStep();
+      return [`${cmd.said}.`];
+    } else if (cmd.name === 'check') {
+      if (!c) return ['There is no check to grade here.'];
+      if (!S.quizPick.has(c.key)) return ["There's no check selected yet.", 'Say A, B, C or D.'];
+      const card = [...document.querySelectorAll('.quiz')].find((el) => el.dataset.quiz === c.key);
+      if (card) await card.submitNow();
+    } else if (!gate) {
+      return ['There is no guess waiting here.'];
+    } else if (cmd.name === 'commit') {
+      if (!(S.predDraft.get(predKey(gate)) || '').trim()) return ['Say your guess first.'];
+      $('pred-commit').click();
+    } else if (cmd.name === 'show') {
+      $('pred-skip').click();
+    } else {
+      S.predDraft.delete(predKey(gate));
+      refreshStep();
+      return ['Go ahead.'];
+    }
+    return null;
+  }
+  function mediaPlaying() {
+    const p = S.player;
+    if (p.video) return !p.video.paused && !p.video.ended;
+    // A loaded embed counts as playing until it says it is paused or finished.
+    return Boolean(p.frame && p.loaded && ![-1, 0, 2, 5].includes(p.ytState));
+  }
+
+  const voice = CAN_TALK || CAN_READ ? createVoice({
+    Recognition, synth: SYNTH, Utterance: window.SpeechSynthesisUtterance,
+    timers: { setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t) },
+    host: {
+      context: () => { const c = currentQuestion(); return { question: Boolean(c && (c.q.choices || []).length), gate: Boolean(gatedStep()) }; },
+      run: voiceRun,
+      draft: voiceDraft,
+      dictate: (text) => { S.predDraft.set(predKey(gatedStep()), text); refreshStep(); },
+      blocked: () => (document.hidden ? 'hidden' : mediaPlaying() ? 'media' : null),
+      style: (u) => {
+        const voices = englishVoices();
+        const chosen = voices.find((x) => x.name === voicePrefs.voice) || voices[0];
+        if (chosen) u.voice = chosen;
+        u.lang = chosen ? chosen.lang : 'en-US';
+        u.rate = voicePrefs.rate;
+      },
+      changed: () => renderVoice(),
+    },
+  }) : null;
+
+  function talkButton(fk) {
+    if (!CAN_TALK) return null;
+    const on = Boolean(voice.session);
+    return h('button', { type: 'button', class: 'btn talk-btn', 'aria-pressed': String(on), 'aria-label': 'Talk with the teacher', title: 'Talk with the teacher', dataset: { fk }, onclick: toggleTalk },
+      icon('mic', ''), h('span', null, 'Talk'));
+  }
+  function speakerButton(text, fk) {
+    if (!CAN_READ) return null;
+    return h('button', { type: 'button', class: 'btn btn-ghost btn-small speak-btn', 'aria-label': 'Read this line aloud', title: 'Read aloud', dataset: { fk }, onclick: () => voice.say(spoken(text)) }, icon('speaker', ''));
+  }
+  function startTalk() {
+    pauseMedia();
+    S.talkPages = 0;
+    S.spokenPage = null;
+    voice.start();
+    endToday();
+    renderTeacherLine();
+    if (voice.state === 'thinking') voice.listen();
+  }
+  function toggleTalk() {
+    if (voice.session) { if (voice.state === 'speaking') voice.interrupt(); else voice.end(); return; }
+    let agreed = false;
+    try { agreed = window.sessionStorage.getItem('ls.voiceOk') === '1'; } catch { /* storage unavailable */ }
+    if (agreed) { startTalk(); return; }
+    const dlg = $('voice-dialog');
+    add(clear(dlg), h('div', { class: 'dlg' },
+      h('div', { class: 'dlg-head' }, h('h2', { id: 'voice-dialog-title' }, 'Talk with the teacher')),
+      h('div', { class: 'dlg-body' },
+        h('p', { id: 'voice-privacy' }, voice.local ? PRIVACY_LOCAL : PRIVACY_REMOTE),
+        h('p', { class: 'muted small' }, 'The text is then handled like anything you type.')),
+      h('div', { class: 'dlg-foot' },
+        h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, 'Not now'),
+        h('button', {
+          type: 'button', class: 'btn btn-primary', id: 'voice-agree',
+          onclick: () => {
+            try { window.sessionStorage.setItem('ls.voiceOk', '1'); } catch { /* asked again next time */ }
+            dlg.close();
+            startTalk();
+          },
+        }, 'Use voice'))));
+    dlg.showModal();
+  }
+  let voiceNoteTimer = null;
+  function renderVoice() {
+    for (const b of document.querySelectorAll('.talk-btn')) b.setAttribute('aria-pressed', String(Boolean(voice.session)));
+    const strip = $('voice-strip');
+    if (!strip) return;
+    const word = VOICE_STATE[voice.state];
+    strip.hidden = !word && !voice.note;
+    strip.dataset.state = voice.state;
+    window.clearTimeout(voiceNoteTimer);
+    if (!word && voice.note) voiceNoteTimer = window.setTimeout(() => { voice.note = ''; renderVoice(); }, 4000);
+    const button = (label, fk, run) => h('button', { type: 'button', class: 'btn btn-small', dataset: { fk }, onclick: (e) => { e.stopPropagation(); run(); } }, label);
+    keepFocus(() => {
+      clear($('voice-state'));
+      add($('voice-state'), word || voice.note);
+      add(clear($('voice-text')),
+        voice.heard && word ? h('span', { class: 'voice-heard' }, voice.heard) : null,
+        voice.caption ? h('span', null, voice.caption) : null,
+        voice.state === 'speaking' ? h('span', { class: 'muted small' }, 'Tap or press Esc to interrupt.') : null);
+      add(clear($('voice-actions')),
+        voice.state === 'sending' ? button('Cancel', 'voice-cancel', () => voice.cancel()) : null,
+        voice.state === 'paused' ? button('Resume', 'voice-resume', () => { pauseMedia(); voice.resume(); }) : null,
+        voice.state === 'speaking' && !voice.session ? button('Stop', 'voice-stop', () => voice.interrupt()) : null,
+        voice.session ? button('End', 'voice-end', () => voice.end()) : null);
+    });
+  }
+  function renderSettingsVoice(body) {
+    const voices = englishVoices();
+    const change = (key, value) => { voicePrefs[key] = value; saveVoicePrefs(); };
+    add(body, h('div', { class: 'group' }, h('h3', null, 'Read aloud'),
+      CAN_READ ? [
+        h('label', { class: 'voice-check' }, h('input', { type: 'checkbox', id: 'voice-read-aloud', dataset: { fk: 'voice-read-aloud' }, checked: voicePrefs.readAloud, onchange: (e) => { change('readAloud', Boolean(e.target.checked)); if (!voicePrefs.readAloud && !voice.session) voice.interrupt(); } }),
+          h('span', null, "Read the teacher's lines and checks when a step opens.")),
+        h('div', { class: 'field' }, h('label', { for: 'voice-name' }, 'Voice'),
+          h('select', { id: 'voice-name', dataset: { fk: 'voice-name' }, onchange: (e) => change('voice', e.target.value) },
+            h('option', { value: '' }, 'Automatic'),
+            voices.map((x) => h('option', { value: x.name, selected: x.name === voicePrefs.voice }, x.localService ? x.name : `${x.name} (online)`)))),
+        h('div', { class: 'field' }, h('label', { for: 'voice-rate' }, 'Speed'),
+          h('select', { id: 'voice-rate', dataset: { fk: 'voice-rate' }, onchange: (e) => change('rate', Number(e.target.value)) },
+            [0.8, 1, 1.2, 1.5].map((r) => h('option', { value: String(r), selected: r === voicePrefs.rate }, `${r}×`)))),
+        h('div', null, h('button', { type: 'button', class: 'btn', dataset: { fk: 'voice-test' }, onclick: () => voice.say(['This is how I sound.']) }, 'Test voice')),
+      ] : h('p', { class: 'muted' }, "This browser can't read aloud.")),
+    h('div', { class: 'group' }, h('h3', null, 'Talk'),
+      h('p', null, CAN_TALK ? (voice.local ? PRIVACY_LOCAL : PRIVACY_REMOTE) : "This browser can't turn speech into text. Reading aloud still works.")));
+  }
+  if (voice) {
+    if (CAN_TALK && typeof Recognition.available === 'function') {
+      // On-device recognition is used, and promised, only when the browser says it is ready.
+      Promise.resolve(Recognition.available({ langs: ['en-US'], processLocally: true })).then((s) => { voice.local = s === 'available'; }).catch(() => {});
+    }
+    window.setInterval(() => voice.check(), 500);
+    document.addEventListener('visibilitychange', () => voice.check());
+    window.addEventListener('pagehide', () => voice.end());
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && voice.state === 'speaking' && !document.querySelector('dialog[open]')) { e.preventDefault(); voice.interrupt(); }
+    });
   }
 
   const STAGE = {
@@ -2759,6 +4045,9 @@
         if (hasPrediction(seg)) renderPredictionGate(body, seg);
         if (!gated) (STAGE[seg.kind] || STAGE.reading)(body, seg);
       }
+      renderToday();
+      renderTeacherLine();
+      $('reply-slot').hidden = Boolean(S.ask) || !seg;
       renderNav(seg);
       renderAskStatus();
       renderDetails(seg);
@@ -3126,6 +4415,8 @@
     const a = S.ask;
     const openBtn = $('ask-open');
     if (openBtn) openBtn.setAttribute('aria-expanded', String(Boolean(a)));
+    const reply = $('reply-slot');
+    if (reply) reply.hidden = Boolean(a) || !currentSegment();
     if (!a) { clear(root); return; }
     const item = a.question_id ? S.asked.find((x) => x.request_id === a.request_id) : null;
     const ta = h('textarea', {
@@ -3215,7 +4506,8 @@
           h('button', { type: 'button', class: 'btn btn-small', dataset: { fk: 'ask-import' }, onclick: openImport }, 'Import proposal…')))
         : h('div', { class: 'ask-actions' },
           h('button', { type: 'button', class: 'btn btn-primary', id: 'ask-send', dataset: { fk: 'ask-send' }, disabled: a.busy || Boolean(a.question_id), onclick: submitAsk }, a.busy ? (a.question_id ? 'Sending…' : 'Saving…') : 'Ask & save'),
-          h('button', { type: 'button', class: 'btn btn-ghost', dataset: { fk: 'ask-cancel' }, disabled: a.busy, onclick: closeAsk }, 'Cancel')),
+          h('button', { type: 'button', class: 'btn btn-ghost', dataset: { fk: 'ask-cancel' }, disabled: a.busy, onclick: closeAsk }, 'Cancel'),
+          talkButton('talk-ask')),
       h('p', { class: 'ask-note', id: 'ask-note' }, note), privacyNote()));
   }
 
@@ -3634,9 +4926,11 @@
       l = await api('/api/lecture', { lecture_id: id });
     } catch (e) { toast(errorText(e)); return false; }
     if (gen !== S.seriesGen) return false; // the course was switched while this was loading
+    if (voice && id !== S.lectureId) voice.end();
     stopPlayer();
     flushStudyTime({ force: true });
     S.segmentId = null; S.detour = null; S.resume = null; S.scroll.clear();
+    endToday();
     setLecture(id, l);
     logClientAction('lecture_open', { lecture_id: id, label: `Opened ${id} · ${lectureName(l.base || l)}` });
     S.navGen += 1;
@@ -3651,7 +4945,7 @@
 
   function openLectureList() {
     if (noCourseMounted() || !S.course || !S.course.course) {
-      if (S.layout !== 'explore' && S.layout !== 'papers') setLayout('explore');
+      if (S.layout !== 'explore' && S.layout !== 'papers' && S.layout !== 'topics') setLayout('explore');
       return;
     }
     const dlg = $('lecture-dialog');
@@ -4383,6 +5677,7 @@
     if (S.settingsTab === 'agents') renderSettingsAgents(body);
     else if (S.settingsTab === 'drafts') renderSettingsDrafts(body);
     else if (S.settingsTab === 'prompts') renderSettingsPrompts(body);
+    else if (S.settingsTab === 'voice') renderSettingsVoice(body);
     else renderSettingsRepos(body);
 
     const STABS = [
@@ -4390,6 +5685,7 @@
       ['agents', 'Agents & Swarm'],
       ['drafts', 'Course Drafts & Contributions'],
       ['prompts', 'Prompts'],
+      ...(voice ? [['voice', 'Voice']] : []),
     ];
     const tablist = h('div', { class: 'settings-tabs', role: 'tablist', 'aria-label': 'Settings sections' },
       STABS.map(([id, label]) => {
@@ -4430,7 +5726,7 @@
   }
 
   async function openSettings(tab = 'repos') {
-    if (tab === 'repos' || tab === 'agents' || tab === 'drafts' || tab === 'prompts') S.settingsTab = tab;
+    if (tab === 'repos' || tab === 'agents' || tab === 'drafts' || tab === 'prompts' || tab === 'voice') S.settingsTab = tab;
     S.settingsDirty = false;
     S.settingsNotice = null;
     S.settingsDraft = cloneSettings(S.settings);
@@ -10123,6 +11419,7 @@
     if (S.layout === 'gaps') renderGaps();
     if (S.layout === 'papers') renderPapers();
     if (S.layout === 'explore') refreshExplore();
+    if (S.layout === 'topics' && !Y.data) openTopics();
   }
 
   // Player clock and pause timer: text only, once a second.
@@ -10191,7 +11488,7 @@
         S.coSeen = null;
         $('app').dataset.state = 'ready';
         banner('');
-        if (VIEW === 'studio' && S.layout !== 'explore' && S.layout !== 'papers') setLayout('explore');
+        if (VIEW === 'studio' && S.layout !== 'explore' && S.layout !== 'papers' && S.layout !== 'topics') setLayout('explore');
         else if (VIEW === 'studio' && S.layout === 'papers') openPapers();
         renderAll();
         return true;
@@ -10224,6 +11521,7 @@
       S.coSeen = cur && cur.lecture_id === S.lectureId ? cursorKey(cur) : null;
       $('app').dataset.state = 'ready';
       banner('');
+      S.today = VIEW === 'studio' && !todaySeen();
       renderAll();
       if (notice) toast(notice);
       if (S.course.host.course_source === 'bundled_read_only' && S.course.host.git === 'git_unavailable') {
@@ -10241,9 +11539,9 @@
     if (VIEW === 'studio') {
       let saved = null;
       try { saved = window.sessionStorage.getItem('ls.layout'); } catch { saved = null; }
-      if (saved === 'gaps' || saved === 'papers' || saved === 'explore') setLayout(saved);
+      if (saved === 'gaps' || saved === 'papers' || saved === 'explore' || saved === 'topics') setLayout(saved);
     } else {
-      for (const id of ['lesson', 'gaps', 'papers', 'explore']) if ($(id)) $(id).hidden = true;
+      for (const id of ['lesson', 'gaps', 'papers', 'explore', 'topics']) if ($(id)) $(id).hidden = true;
     }
     updateSkipLink();
     await start();

@@ -723,7 +723,7 @@ test('1. 4-destination navigation & standalone Papers boot with no_course_mounte
   const { doc, win } = app;
 
   const tabs = [...doc.querySelectorAll('#layout-tabs [role="tab"]')];
-  assert.deepEqual(tabs.map((b) => b.dataset.layout), ['lecture', 'gaps', 'papers', 'explore']);
+  assert.deepEqual(tabs.map((b) => b.dataset.layout), ['lecture', 'gaps', 'papers', 'explore', 'topics']);
   assert.equal(doc.getElementById('tab-papers').getAttribute('aria-selected'), 'true');
   assert.equal(doc.getElementById('papers').hidden, false);
   assert.equal(doc.getElementById('lesson').hidden, true);
@@ -743,7 +743,7 @@ test('1. 4-destination navigation & standalone Papers boot with no_course_mounte
   assert.equal(doc.getElementById('app').dataset.layout, 'lecture');
   assert.ok(doc.querySelector('[data-fk="empty-open-papers"]'), 'empty course card offers Open Paper Reader');
   doc.getElementById('layout-tabs').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
-  assert.equal(doc.getElementById('app').dataset.layout, 'explore');
+  assert.equal(doc.getElementById('app').dataset.layout, 'topics');
 
   // Clicking #lecture-switch with no course mounted does not throw.
   doc.getElementById('lecture-switch').click();

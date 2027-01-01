@@ -112,6 +112,9 @@ class McpClient {
 const EXPECTED_TOOLS = [
   'learning_studio_status',
   'get_current_lecture',
+  'get_next_step',
+  'submit_quiz_answer',
+  'update_progress',
   'record_question',
   'submit_remediation_proposal',
   'get_settings',
@@ -143,6 +146,17 @@ const EXPECTED_TOOLS = [
   'read_paper_code',
   'save_paper_code',
   'request_paper_code_scaffold',
+  'ls_get_learner_context',
+  'ls_teaching_lines',
+  'ls_answer_check',
+  'ls_list_topics',
+  'ls_get_topic',
+  'ls_edit_topic_page',
+  'ls_declare_fluency',
+  'ls_correct_topic',
+  'ls_erase',
+  'ls_refresher',
+  'ls_record_nudge',
 ];
 
 test('MCP stdio round-trip: initialize, tools, settings, authoring, resources, and UI launch', async () => {
@@ -549,7 +563,7 @@ test('MCP stdio round-trip: initialize, tools, settings, authoring, resources, a
   assert.equal('token' in ui2.data, false);
   assert.notEqual(ui2.data.url, ui1.data.url);
 
-  // 9. resources/list & resources/read (including all 6 portable skills and 4 v2 resources).
+  // 9. resources/list & resources/read (including all 8 portable skills and 4 v2 resources).
   const resList = await client.request('resources/list');
   const uris = resList.result.resources.map((r) => r.uri);
   for (const expectedUri of [
@@ -561,12 +575,14 @@ test('MCP stdio round-trip: initialize, tools, settings, authoring, resources, a
     'learning-studio://notes',
     'learning-studio://papers',
     'learning-studio://prompt-overrides',
+    'learning-studio://skill/learning-companion',
     'learning-studio://skill/learning-tutor',
     'learning-studio://skill/course-author',
     'learning-studio://skill/course-evolve',
     'learning-studio://skill/book-to-course',
     'learning-studio://skill/paper-reader',
     'learning-studio://skill/study-notes',
+    'learning-studio://skill/nudge',
   ]) {
     assert.ok(uris.includes(expectedUri), `missing resource: ${expectedUri}`);
   }
@@ -856,4 +872,234 @@ test('MCP Fable #341 N3/N6: piped stdout drains before exit, Content-Type-first 
   assert.equal(bigFrames.some((f) => f.error && f.error.code === -32700), false, `spurious -32700: ${JSON.stringify(bigFrames)}`);
   assert.equal(bigFrames.filter((f) => f.error && f.error.code === -32600).length, 1);
   assert.equal(bigFrames.some((f) => f.id === 2 && f.result && Object.keys(f.result).length === 0), true);
+});
+
+const KEY_FIELDS = ['answer_index', 'correct_index', 'answer', 'tolerance', 'answer_key', 'explanation'];
+const LESSON_TOOLS = ['get_next_step', 'submit_quiz_answer', 'update_progress'];
+
+/** Dotted paths of every answer-key field anywhere in a payload. */
+function keyPaths(value, path = [], out = []) {
+  if (value === null || typeof value !== 'object') return out;
+  for (const [k, v] of Object.entries(value)) {
+    if (KEY_FIELDS.includes(k)) out.push([...path, k].join('.'));
+    keyPaths(v, [...path, k], out);
+  }
+  return out;
+}
+
+/** Boots a writer and a second server that proxies to it: the two dispatch paths. */
+async function writerAndProxy(dataDir, args) {
+  const clients = [];
+  for (const name of ['writer', 'proxy']) {
+    const client = new McpClient(dataDir, ['--no-git', ...args]);
+    await client.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name, version: '1' } });
+    clients.push(client);
+  }
+  assert.match(clients[1].stderr, /proxy=true/);
+  return clients;
+}
+
+test('MCP lesson tools: no_course_mounted on both dispatch paths', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'ls-mcp-lesson-zero-'));
+  temps.push(dataDir);
+  const clients = await writerAndProxy(dataDir, []);
+  const args = { get_next_step: {}, submit_quiz_answer: { lecture_id: 'L01', quiz_id: 'L01.Q01', answer_index: 0 }, update_progress: { lecture_id: 'L01', segment_id: 'L01.S01' } };
+  for (const client of clients) {
+    for (const name of LESSON_TOOLS) {
+      const res = await client.callTool(name, args[name]);
+      assert.equal(res.isError, true, name);
+      assert.equal(res.data.error, 'no_course_mounted', name);
+      assert.equal(res.data.status, 409, name);
+    }
+  }
+  for (const client of clients.reverse()) await client.close();
+});
+
+test('MCP lesson tools: next step, grading, progress and key redaction on both dispatch paths', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'ls-mcp-lesson-'));
+  temps.push(dataDir);
+  const clients = await writerAndProxy(dataDir, [`--curriculum-dir=${FIXTURE_COURSE}`, '--series-id=fixture-series']);
+  const [writer, proxy] = clients;
+  const endpoint = JSON.parse(readFileSync(join(dataDir, 'local', '.writer.endpoint'), 'utf8'));
+  const route = async (path, body) => (await fetch(`${endpoint.base_url}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': endpoint.token },
+    body: JSON.stringify(body),
+  })).json();
+  const call = async (client, name, args) => {
+    const res = await client.callTool(name, args);
+    assert.equal(res.isError, false, `${name}: ${JSON.stringify(res.data)}`);
+    return res.data;
+  };
+  const failsBoth = async (name, args, code) => {
+    for (const client of clients) {
+      const res = await client.callTool(name, args);
+      assert.equal(res.isError, true, `${name} should fail with ${code}`);
+      assert.equal(res.data.error, code);
+    }
+  };
+
+  const fresh = await call(writer, 'get_next_step', {});
+  assert.equal(fresh.lecture_id, 'L01');
+  assert.equal(fresh.segment.segment_id, 'L01.S01');
+  assert.deepEqual(fresh.position, { index: 1, of: 9 });
+  assert.equal(fresh.following_segment_id, 'L01.S02');
+  assert.equal(fresh.segment.media.transcript_md, undefined);
+  assert.equal('available' in fresh.segment.media, Boolean(fresh.segment.media.file));
+  assert.equal(fresh.next_lecture.lecture_id, 'L02');
+  assert.equal(fresh.due_reviews, 0);
+  assert.deepEqual(fresh.unattempted_quiz_ids, ['L01.Q01', 'L01.Q02'], 'a conditional check that is not shown is not offered');
+  assert.deepEqual(await call(proxy, 'get_next_step', {}), fresh);
+
+  // A gap adds a review stop whose checks carry no keys either.
+  await call(writer, 'record_question', { lecture_id: 'L01', segment_id: 'L01.S01', question_text: 'Wait, what is a Jacobian?' });
+
+  // Before any attempt: walk the whole payload of both lecture reads at every step.
+  for (const client of clients) {
+    for (const include_full_content of [true, false]) {
+      assert.deepEqual(keyPaths(await call(client, 'get_current_lecture', { lecture_id: 'L01', include_full_content })), []);
+    }
+  }
+  const stopped = await call(writer, 'get_next_step', {});
+  const checks = stopped.pending_review_stop.items.flatMap((i) => i.checks);
+  assert.ok(checks.length >= 1 && checks.every((c) => c.op_id && c.prompt), 'review stop lists its checks');
+  assert.ok(stopped.pending_review_stop.minutes > 0);
+  assert.deepEqual(keyPaths(stopped), []);
+  assert.deepEqual(await call(proxy, 'get_next_step', {}), stopped);
+
+  // update_progress on each path; the browser's route shows the step done.
+  for (let n = 1; n <= 5; n += 1) {
+    const segment_id = `L01.S0${n}`;
+    const out = await call(clients[n % 2], 'update_progress', { lecture_id: 'L01', segment_id, done: true });
+    assert.ok(out.segments_done.includes(segment_id));
+    assert.deepEqual(keyPaths(await call(clients[n % 2], 'get_next_step', {})), []);
+  }
+  assert.equal((await route('/api/lecture', { lecture_id: 'L01' })).segments_done.length, 5);
+
+  // An open lab the learner moves past stays not done and does not hold the lesson.
+  const lab = await call(proxy, 'get_next_step', {});
+  assert.equal(lab.segment.segment_id, 'L01.S06');
+  assert.ok(lab.segment.exercise.brief_md);
+  await call(proxy, 'update_progress', { lecture_id: 'L01', segment_id: lab.segment.segment_id });
+  await call(proxy, 'update_progress', { lecture_id: 'L01', segment_id: lab.following_segment_id });
+  const quiz = await call(writer, 'get_next_step', {});
+  assert.equal(quiz.segment.segment_id, 'L01.S07');
+  assert.equal(quiz.minutes_left, lab.minutes_left - lab.segment.duration_min);
+  assert.deepEqual(quiz.open_exercises, [{ segment_id: 'L01.S06', step: 6, title: lab.segment.exercise.title }]);
+
+  // Looking at another lecture keeps the place in this one.
+  await route('/api/progress/update', { lecture_id: 'L02' });
+  assert.equal((await call(writer, 'get_next_step', {})).lecture_id, 'L02');
+  assert.equal((await call(writer, 'get_next_step', { lecture_id: 'L01' })).segment.segment_id, 'L01.S07');
+  await call(writer, 'update_progress', { lecture_id: 'L01', segment_id: 'L01.S07' });
+  assert.equal((await route('/api/lecture', { lecture_id: 'L01' })).segments_done.includes('L01.S06'), false);
+  assert.ok(quiz.segment.quizzes.length >= 2 && quiz.segment.quizzes.every((q) => q.attempted === false));
+  assert.deepEqual(keyPaths(quiz), []);
+
+  // submit_quiz_answer: a wrong answer through the proxy, replayed on the writer and on the route.
+  const attempt = { attempt_id: '11111111-1111-4111-8111-111111111111', lecture_id: 'L01', quiz_id: 'L01.Q01', answer_index: 3, confidence: 'high' };
+  const graded = await call(proxy, 'submit_quiz_answer', attempt);
+  assert.equal(graded.correct, false);
+  assert.equal(graded.correct_index, 2);
+  assert.ok(graded.explanation);
+  assert.equal(graded.high_confidence_misconception, true);
+  const replay = await call(writer, 'submit_quiz_answer', attempt);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.attempts, 1);
+  assert.deepEqual(await route('/api/quiz/submit', attempt), replay);
+  assert.deepEqual(await call(proxy, 'submit_quiz_answer', attempt), replay);
+  const { replayed, version, ...body } = replay;
+  const { version: gradedVersion, ...first } = graded;
+  assert.deepEqual(body, first);
+
+  // attempt_id is generated when omitted (numeric question, writer path; review check, proxy path).
+  assert.equal((await call(writer, 'submit_quiz_answer', { lecture_id: 'L01', quiz_id: 'L01.Q02', answer: 1 })).attempts, 1);
+  const check = checks[0];
+  await call(proxy, 'submit_quiz_answer', {
+    lecture_id: 'L01', quiz_id: check.quiz_id, op_id: check.op_id, ...(check.type === 'numeric' ? { answer: 1 } : { answer_index: 0 }),
+  });
+
+  // Afterwards keys appear only for attempted questions, and never from get_next_step.
+  for (const client of clients) {
+    const lecture = await call(client, 'get_current_lecture', { lecture_id: 'L01' });
+    const stray = keyPaths(lecture).filter((p) => !/^quiz_results\.L01\.Q0[12]\./.test(p) && !/^overlay\.ops\.\d+\.(result|questions\.\d+\.result)\./.test(p));
+    assert.deepEqual(stray, []);
+    assert.deepEqual(keyPaths(await call(client, 'get_next_step', {})), []);
+  }
+
+  await failsBoth('submit_quiz_answer', { lecture_id: 'L01', quiz_id: 'L01.Q99', answer_index: 0 }, 'unknown_quiz');
+  await failsBoth('submit_quiz_answer', { lecture_id: 'L01', quiz_id: 'L01.Q01' }, 'invalid_answer_index');
+  await failsBoth('submit_quiz_answer', { ...attempt, attempt_id: 'nope' }, 'invalid_attempt_id');
+  await failsBoth('submit_quiz_answer', { ...attempt, quiz_id: 'L01.Q02' }, 'attempt_id_conflict');
+  await failsBoth('update_progress', { lecture_id: 'L01', segment_id: 'L01.S99', done: true }, 'unknown_segment');
+  await failsBoth('update_progress', { lecture_id: 'L01' }, 'unknown_segment');
+  await failsBoth('update_progress', { lecture_id: 'L01', segment_id: 'L01.S01', media_time_s: 3 }, 'unknown_field');
+  await failsBoth('get_next_step', { lecture_id: 'L99' }, 'unknown_lecture');
+  await failsBoth('get_next_step', { series_id: 'other-series' }, 'series_changed');
+
+  // A lecture that is only planned has no step to teach.
+  const planned = await call(writer, 'get_next_step', { lecture_id: 'L02' });
+  assert.equal(planned.segment, null);
+  assert.equal(planned.minutes_left, 0);
+
+  for (const client of clients.reverse()) await client.close();
+});
+
+test('MCP teacher tools: what is known about the learner, on both dispatch paths', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'ls-mcp-know-'));
+  temps.push(dataDir);
+  const clients = await writerAndProxy(dataDir, [`--curriculum-dir=${FIXTURE_COURSE}`, '--series-id=fixture-series']);
+  const [writer, proxy] = clients;
+  const call = async (client, name, args) => {
+    const res = await client.callTool(name, args);
+    assert.equal(res.isError, false, `${name}: ${JSON.stringify(res.data)}`);
+    return res.data;
+  };
+  const failsBoth = async (name, args, code) => {
+    for (const client of clients) {
+      const res = await client.callTool(name, args);
+      assert.equal(res.isError, true, `${name} should fail with ${code}`);
+      assert.equal(res.data.error, code);
+    }
+  };
+
+  const opening = await call(writer, 'ls_teaching_lines', { moment: 'opening', lecture_id: 'L01', utc_offset_minutes: -480, time_zone: 'America/Los_Angeles' });
+  assert.equal(opening.paused, false);
+  assert.ok(opening.fluency.text, 'an undeclared subject is asked about');
+  assert.ok((await call(proxy, 'ls_declare_fluency', { area_id: opening.fluency.area_id, level: 'working', lecture_id: 'L01' })).line.text);
+  for (const client of clients) {
+    const step = await call(client, 'ls_teaching_lines', { moment: 'step', lecture_id: 'L01', segment_id: 'L01.S01' });
+    assert.deepEqual(keyPaths(step), []);
+    assert.deepEqual(keyPaths(await call(client, 'ls_get_learner_context', { lecture_id: 'L01' })), []);
+  }
+
+  await call(writer, 'submit_quiz_answer', { lecture_id: 'L01', quiz_id: 'L01.Q01', answer_index: 3, confidence: 'high' });
+  assert.ok((await call(proxy, 'ls_teaching_lines', { moment: 'after_answer', lecture_id: 'L01', quiz_id: 'L01.Q01' })).lines);
+  const list = await call(writer, 'ls_list_topics', {});
+  const topic = list.subjects.flatMap((s) => s.topics)[0];
+  assert.ok(topic.state_words);
+  assert.deepEqual((await call(proxy, 'ls_list_topics', {})).subjects, list.subjects);
+
+  const closing = await call(proxy, 'ls_get_learner_context', { lecture_id: 'L01', closing: true });
+  const cited = closing.citable.find((c) => c.kind === 'answer');
+  const topicId = cited.topic_ids[0];
+  const sentence = { lecture_id: 'L01', topic_id: topicId, new_text: 'Picked a wrong answer while sure, on the first check.', evidence: [cited.event_id] };
+  await call(writer, 'ls_edit_topic_page', sentence);
+  await failsBoth('ls_edit_topic_page', { ...sentence, new_text: 'Another one.', evidence: ['nothing'] }, 'refused');
+  const page = await call(proxy, 'ls_get_topic', { topic_id: topicId });
+  assert.ok(page.text.includes(sentence.new_text));
+
+  assert.equal((await call(writer, 'ls_record_nudge', { kind: 'plan', response: 'taken', lecture_id: 'L01' })).recorded, true);
+  assert.equal((await call(proxy, 'ls_record_nudge', { kind: 'plan', response: 'taken', lecture_id: 'L01' })).recorded, false);
+  await call(proxy, 'ls_correct_topic', { topic_id: topicId });
+  await call(proxy, 'ls_erase', { topic_id: topicId });
+  await failsBoth('ls_get_topic', { topic_id: topicId }, 'unknown_topic');
+  await failsBoth('ls_refresher', { refresher_id: 'r-none', action: 'done' }, 'unknown_refresher');
+  await failsBoth('ls_answer_check', { quiz_id: 'nope', topic_id: topicId, answer_index: 0, lecture_id: 'L01' }, 'unknown_quiz');
+  await failsBoth('ls_teaching_lines', { moment: 'now' }, 'invalid_moment');
+  await failsBoth('ls_list_topics', { mastery: 1 }, 'unknown_field');
+  await failsBoth('ls_list_topics', { series_id: 'other-series' }, 'series_changed');
+  assert.match((await call(writer, 'ls_erase', { everything: true })).history_note, /Git history/);
+
+  for (const client of clients.reverse()) await client.close();
 });

@@ -25,7 +25,7 @@ tarball; zero bundled courses, media, or labs), combining:
     outbound HTTP is blocked by default; never enable unrestricted network).
     Add any custom catalog or course Git host explicitly only when needed.
 - **Direct MCP server & writer-lock coordination (`plugin/mcp_config.json`):**
-  Registers `mcp/server.mjs` (copied from `core/mcp/server.mjs` — **33 tools**,
+  Registers `mcp/server.mjs` (copied from `core/mcp/server.mjs` — **47 tools**,
   **9 resources**, plus 2 resource templates; `update_prompt_override` /
   `reset_prompt_override` are UI-only) directly with Antigravity. Both the
   hosted sidecar and `mcp/server.mjs` participate symmetrically in
@@ -45,11 +45,19 @@ tarball; zero bundled courses, media, or labs), combining:
   - `${PLUGIN_DATA}/authored_courses` — locally authored/forked course repos.
   - `${PLUGIN_DATA}/settings.json` — user settings (parallel swarm workers,
     default Ask agent/model, Git defaults).
-- **Portable Agent Skills** (`plugin/skills/*`, **6 skills**, byte-identical to
-  `../../skills/`): `learning-tutor`, `course-author`, `course-evolve`,
-  `book-to-course`, `paper-reader`, and `study-notes`.
+- **Portable Agent Skills** (`plugin/skills/*`, **8 skills**, byte-identical to
+  `../../skills/`): `learning-companion`, `learning-tutor`, `course-author`, `course-evolve`,
+  `book-to-course`, `paper-reader`, `study-notes`, and `nudge`.
 - **Always-on routing rule** (`plugin/rules/AGENTS.md`) covering all 8
   `LEARNING_STUDIO_*_V1` protocol markers.
+
+## Studying in chat
+
+Say "let's study", "continue" or "teach me L03" (or `/learn`): the agent follows
+`skills/learning-companion/SKILL.md` and runs the lesson in chat, one step at a
+time. `/learn <question>` records and answers the question, then offers to carry
+on. The browser UI is only needed for local video and lab files, or when you
+ask for it.
 
 ## Build a portable bundle
 

@@ -1,0 +1,56 @@
+{
+ "schema_version": 1,
+ "lecture_id": "L02",
+ "base_version": "roadmap",
+ "base_sha256": "5e5f16d9239d11c55421fd2594d69d18107dcab39f0c32cab7ad8b2bc872ec46",
+ "revision": 1,
+ "updated_at": "2027-02-01T09:02:00.000Z",
+ "time_budget": {
+  "base_min": 120,
+  "added_min": 3,
+  "cap_min": 30,
+  "overflow_op_ids": []
+ },
+ "ops": [
+  {
+   "op_id": "OP-617a0aeb42",
+   "seq": 1,
+   "created_at": "2027-02-01T09:02:00.000Z",
+   "updated_at": "2027-02-01T09:02:00.000Z",
+   "origin": {
+    "gap_id": "G-9a139bd97a",
+    "question_id": "Q-mzl284lc-7bfeabb4",
+    "source_lecture_id": "L01",
+    "concept_id": "math.jacobian",
+    "severity": "moderate",
+    "stage": "local"
+   },
+   "slot": "math.jacobian|L02|add_warmup_review",
+   "type": "add_warmup_review",
+   "generation": 0,
+   "anchor": {
+    "segment_id": null,
+    "position": "start"
+   },
+   "status": "active",
+   "est_min": 3,
+   "payload": {
+    "concept_id": "math.jacobian",
+    "title": "Warm-up: Jacobian matrix",
+    "body_md": "You asked about this in L01. Two-minute refresher before it is used here:\n\nFor f: ℝⁿ → ℝᵐ the Jacobian J ∈ ℝᵐˣⁿ collects every partial derivative, Jᵢⱼ = ∂fᵢ/∂xⱼ. It is the best linear map near x: f(x + v) ≈ f(x) + J·v. Forward mode computes J·v (a column combination); reverse mode computes uᵀ·J (a row combination). A scalar loss has m = 1, so one reverse pass yields the whole gradient.",
+    "quiz_ids": [
+     "math.jacobian.RQ1",
+     "math.jacobian.RQ2"
+    ],
+    "resources": [
+     {
+      "title": "The Jacobian matrix",
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=bohL918kXQk",
+      "youtube_id": "bohL918kXQk"
+     }
+    ]
+   }
+  }
+ ]
+}

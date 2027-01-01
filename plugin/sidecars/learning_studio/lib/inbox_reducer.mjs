@@ -1055,7 +1055,7 @@ export function emptyOverlay(cur, lectureId) {
   };
 }
 
-function syncBudget(cur, overlay) {
+export function syncBudget(cur, overlay) {
   const lecture = cur.lecture(overlay.lecture_id);
   overlay.time_budget = {
     base_min: lecture ? lecture.duration_min : 120,
@@ -1537,6 +1537,22 @@ function recordObservation(draft, cid, observation, remove = false) {
   if (keep < 0) delete logs[cid];
   else if (keep > 0) log.splice(0, keep);
   refreshConcept(draft, cid);
+}
+
+/**
+ * Rebuilds a concept of a merged state from what two devices last shared plus
+ * what each saw since, oldest first; each observation's `seq` must rise.
+ */
+export function replayConcept(cur, state, concept, shared, since, nowIso) {
+  const draft = { state, cur, now: nowIso, emit() { state.counters.next_event_seq++; }, change() {} };
+  if (shared === undefined) delete state.concept_mastery[concept];
+  else state.concept_mastery[concept] = structuredClone(shared);
+  if (state.mastery_replay) delete state.mastery_replay[concept];
+  for (const observation of since) recordObservation(draft, concept, observation);
+  for (const gap of Object.values(state.gaps)) {
+    if (gap.concept_id === concept) maybeResolveGap(draft, gap, gap.first_lecture_id || '');
+  }
+  refreshConcept(draft, concept);
 }
 
 function masteryBeforeQuestion(state, question, cid) {

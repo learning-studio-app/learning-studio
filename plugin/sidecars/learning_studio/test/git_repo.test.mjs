@@ -92,6 +92,9 @@ test('every learning transaction is committed locally; the inbox and runtime fil
   // Generic subjects only: learner text never reaches a commit message.
   assert.ok(!git(repo, 'log', '--format=%B').includes('xyzzy'));
   const files = git(repo, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort();
+  // What the teacher knows is committed with the records it was made from.
+  assert.match(files.shift(), /^knowledge\/events\/\d{4}-\d{2}\.jsonl$/);
+  assert.equal(files.shift(), 'knowledge/topics.jsonl');
   assert.deepEqual(files, [
     'overlays/fixture-series/L01.overlay.json', 'overlays/fixture-series/L02.overlay.json',
     'state/fixture-series/gap_journal.jsonl', 'state/fixture-series/learner_state.json',
@@ -293,7 +296,7 @@ test('inside the host sandbox non-sandbox network failures return 502 with may_b
   assert.equal(classifyGitError('Authentication failed for https://example.com').kind, 'auth');
 });
 
-test('explicit sync: push main, then fast-forward pull of learner files only; never merge or force', { skip }, async () => {
+test('explicit sync: push main, then then pull of learner files only; merge two sides, never force', { skip }, async () => {
   const { w, repo } = boot();
   ask(w);
   // A local bare repository stands in for the private remote (set directly:
@@ -316,14 +319,17 @@ test('explicit sync: push main, then fast-forward pull of learner files only; ne
   st = await w.repo.sync({ push: false });
   assert.deepEqual(st.sync, { pulled: 1, pushed: false });
   assert.equal(w.studio().stateVersion({}).version, s.version, 'the reopened series sees the pulled state');
-  // Diverged histories are refused, not merged.
+  // Diverged histories are merged with an ordinary merge commit.
   ask(w, 'what is a jacobian? again');
   writeFileSync(statePath, JSON.stringify({ ...s, version: s.version + 1 }));
   git(other, '-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit', '-am', 'more progress elsewhere');
   git(other, 'push', 'origin', 'main');
   const head = git(repo, 'rev-parse', 'HEAD');
-  await expectApi(() => w.repo.sync({ push: true }), 409, 'diverged');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), head);
+  const theirs = git(other, 'rev-parse', 'HEAD');
+  st = await w.repo.sync({ push: true });
+  assert.equal(st.sync.pushed, true);
+  assert.deepEqual(git(repo, 'log', '-1', '--format=%P').split(' '), [head, theirs]);
+  assert.equal(git(tmpdir(), '--git-dir', remote, 'rev-parse', 'main'), git(repo, 'rev-parse', 'HEAD'));
   assert.equal(w.studio().diagnostics.storage, 'ok');
   // Incoming commits that touch anything but learner files and course pins are refused.
   const { w: w2, repo: repo2 } = boot();
@@ -432,7 +438,7 @@ test('pull refuses symlink and executable modes on allowlisted names without cha
   assert.equal(w.studio().gaps({}).audit.length, 1);
 });
 
-test('pull onto an unrelated bootstrap restores the backup; learner changes prevent that reset', { skip }, async () => {
+test('pull onto an unrelated bootstrap restores the backup; with learner data the two are merged instead', { skip }, async () => {
   const first = boot();
   const q = ask(first.w);
   const { remote } = await backup(first.w, first.repo);
@@ -448,8 +454,9 @@ test('pull onto an unrelated bootstrap restores the backup; learner changes prev
   ask(third.w, 'what is a different question?');
   git(third.repo, 'remote', 'add', 'origin', remote);
   const head = git(third.repo, 'rev-parse', 'HEAD');
-  await expectApi(() => third.w.repo.sync({ push: false }), 409, 'diverged');
-  assert.equal(git(third.repo, 'rev-parse', 'HEAD'), head);
+  await third.w.repo.sync({ push: false });
+  assert.deepEqual(git(third.repo, 'log', '-1', '--format=%P').split(' '), [head, git(first.repo, 'rev-parse', 'HEAD')]);
+  assert.equal(third.w.studio().gaps({}).audit.length, 2, 'both devices\' questions');
 });
 
 test('pull fetches and validates an exact seed pin, and defers an unavailable one', { skip }, async () => {

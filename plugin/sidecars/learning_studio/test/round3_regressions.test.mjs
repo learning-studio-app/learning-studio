@@ -592,10 +592,9 @@ test('POST /api/notes/repair quarantines corrupt JSONL lines and invalid UTF-8 c
   t.after(() => w.close());
   const http = await makeHttp(t, w);
 
-  const created = await http.post('/api/notes/create', { title: 'Healthy note', body_md: 'Keep me' });
-  assert.equal(created.status, 200);
   const file = join(root, 'learner_repo', 'notes', 'standalone.jsonl');
-  const orig = readFileSync(file, 'utf8');
+  const orig = `${JSON.stringify({ note_id: 'N-00000001-deadbeef', scope: 'standalone', title: 'Healthy note', body_md: 'Keep me' })}\n`;
+  mkdirSync(join(root, 'learner_repo', 'notes'), { recursive: true });
   writeFileSync(file, `${orig}{corrupt json line\n{"not_a_note":true}\n`);
 
   const listedCorrupt = await http.post('/api/notes/list');

@@ -391,7 +391,7 @@ for required in \
   "$SIDECAR_REL/sidecar.json" "$SIDECAR_REL/package.json" "$SIDECAR_REL/main.mjs"; do
   [ -f "$SCRIPT_DIR/$required" ] || die "incomplete source tree: missing $required"
 done
-for required in skills "$SIDECAR_REL/lib" "$SIDECAR_REL/public"; do
+for required in skills "$SIDECAR_REL/lib" "$SIDECAR_REL/public" "$SIDECAR_REL/vendor"; do
   [ -d "$SCRIPT_DIR/$required" ] || die "incomplete source tree: missing $required/"
 done
 if [ "$INCLUDE_BUNDLED_COURSE" -eq 1 ] && [ "$HAVE_COURSE" -eq 0 ]; then
@@ -546,7 +546,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   if [ -n "$MCP_SRC" ]; then mcp_part=" mcp/server.mjs,"; fi
   info ""
   info "[dry run] would copy: plugin.json, mcp_config.json, README.md, assets/, rules/, skills/{$SKILL_LIST},$mcp_part"
-  info "          $SIDECAR_REL/{sidecar.json,package.json,main.mjs,lib/,public/$extra_parts}"
+  info "          $SIDECAR_REL/{sidecar.json,package.json,main.mjs,lib/,public/,vendor/$extra_parts}"
   info "          (tests, BUILD files, caches and temporary files are left out)"
   info "[dry run] no files were changed."
   exit 0
@@ -588,6 +588,7 @@ copy_file "$SIDECAR_REL/sidecar.json"
 copy_file "$SIDECAR_REL/package.json"
 copy_file "$SIDECAR_REL/main.mjs"
 copy_dir "$SIDECAR_REL/lib"
+copy_dir "$SIDECAR_REL/vendor"
 copy_dir "$SIDECAR_REL/public"
 if [ "$HAVE_COURSE" -eq 1 ]; then copy_course_curriculum "$COURSE_SRC" "$STAGE/$SIDECAR_REL/curriculum"; fi
 if [ "$HAVE_MEDIA" -eq 1 ]; then cp -R "$MEDIA_SRC" "$STAGE/$SIDECAR_REL/media"; fi

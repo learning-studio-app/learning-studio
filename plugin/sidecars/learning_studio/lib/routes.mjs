@@ -43,6 +43,11 @@ export const POST_ROUTES = Object.freeze([
   '/api/papers/code/list', '/api/papers/code/read', '/api/papers/code/save', '/api/papers/code/delete', '/api/papers/code/scaffold',
   '/api/papers/copyright',
   '/api/activity/stats', '/api/activity/ping', '/api/activity/log',
+  '/api/knowledge/overview', '/api/knowledge/refreshers', '/api/knowledge/topic', '/api/knowledge/topic/save',
+  '/api/knowledge/topic/remove_sentence', '/api/knowledge/topic/delete_page', '/api/knowledge/topic/correct',
+  '/api/knowledge/topic/propose', '/api/knowledge/erase', '/api/knowledge/declare', '/api/knowledge/refresher',
+  '/api/knowledge/settings', '/api/knowledge/context', '/api/knowledge/lines', '/api/knowledge/check',
+  '/api/knowledge/nudge',
 ]);
 
 const own = (o, k) => o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
@@ -569,6 +574,18 @@ export function registerRoutes(app, provider, { Response, publicDir, live = fals
     strictKeys(d, ['role']);
     return formatPromptView(prompts().reset(field(d, 'role')));
   });
+
+  // What the teacher knows about the learner (see knowledge.mjs).
+  const knowledge = (method) => (d) => {
+    if (!provider.knowledge) throw new ApiError(503, 'knowledge_unavailable');
+    return provider.knowledge[method](d);
+  };
+  for (const [path, method] of Object.entries({
+    overview: 'overview', refreshers: 'refreshers', topic: 'topic', 'topic/save': 'savePage',
+    'topic/remove_sentence': 'removeSentence', 'topic/delete_page': 'deletePage', 'topic/correct': 'correct',
+    'topic/propose': 'proposeSentence', erase: 'erase', declare: 'declare', refresher: 'refresher',
+    settings: 'settings', context: 'context', lines: 'lines', check: 'answerCheck', nudge: 'nudge',
+  })) post(`/api/knowledge/${path}`, knowledge(method));
 
   // Human-taken and LLM-directed study notes (see notes.mjs).
   const notes = () => {

@@ -26,6 +26,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+import { sync as coreSync } from '../vendor/core/index.mjs';
 import { ApiError } from './inbox_reducer.mjs';
 import { SERIES_ID_RE } from './storage.mjs';
 
@@ -53,6 +54,14 @@ export function isLearnerPath(rel) {
   if (/^(state|overlays)\/[a-z0-9][a-z0-9_-]{0,63}\/[A-Za-z0-9_.]+$/.test(rel)) return true;
   if (/^overlays\/[a-z0-9][a-z0-9_-]{0,63}\/lessons\/SUP-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{8}\.json$/.test(rel)) return true;
   if (rel === 'propositions/standalone.jsonl') return true;
+  // Kept by the app in a shared repository.
+  if (/^conversations\/[a-z0-9][a-z0-9_-]{0,63}\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.jsonl$/.test(rel)) return true;
+  // What the teacher knows, and the notes the app keeps with it. `local/` never leaves the device.
+  if (/^knowledge\/events\/\d{4}-\d{2}\.jsonl$/.test(rel) || /^knowledge\/(topics|erased)\.jsonl$/.test(rel)) return true;
+  if (/^knowledge\/wiki\/(index|about-me)\.md$/.test(rel)) return true;
+  if (/^knowledge\/wiki\/topics\/[a-z0-9][a-z0-9_.-]{0,95}\.md$/.test(rel)) return true;
+  if (/^notes\/\d{4}\/[A-Za-z0-9_.-]+\.md$/.test(rel) || /^notes\/anchors\/[A-Za-z0-9_.-]+\.jsonl$/.test(rel)) return true;
+  if (/^notes\/\d{4}\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(md|jsonl|ink|png|jpe?g|gif|webp|heic|svg)$/.test(rel)) return true;
   const noteMatch = rel.match(/^notes\/([a-z0-9][a-z0-9_-]{0,63})\.jsonl$/);
   if (noteMatch) return noteMatch[1] === 'standalone' || !RESERVED.has(noteMatch[1]);
   const paperMatch = rel.match(/^papers\/([a-z0-9][a-z0-9._-]{1,79})\/(.+)$/);
@@ -502,6 +511,11 @@ export class GitRepo {
     return m ? m[1] : null;
   }
 
+  /** The pinned commit of a mounted series, or ''. */
+  pinOf(seriesId) {
+    return this.#gitlink(seriesId) || '';
+  }
+
   #modules() {
     const out = this.#try(['config', '-f', '.gitmodules', '--get-regexp', '^submodule\\..*\\.(path|url)$']) || '';
     const byName = new Map();
@@ -647,9 +661,10 @@ export class GitRepo {
   /** Picks up learner files changed on disk but not yet committed (e.g. after a crash). */
   recoverUncommitted() {
     if (!this.ready) return false;
+    this.#recoverMerge();
     const out = this.#try([
       'status', '--porcelain', '--untracked-files=all', '--',
-      'state', 'overlays', 'propositions', 'notes', 'papers',
+      'state', 'overlays', 'propositions', 'notes', 'papers', 'knowledge',
     ]) || '';
     for (const line of out.split('\n')) {
       const rel = line.slice(3).trim();
@@ -984,70 +999,266 @@ export class GitRepo {
     validate(this.courseDir(id));
   }
 
-  /** Explicit sync: fast-forward only, except a pristine bootstrap restore. */
-  async sync({ push, beforeMerge, afterMerge, allowed, validate, validateState = null }) {
+  // -- merging two sides ------------------------------------------------------
+
+  /** Git with bytes in or out, or with another index. */
+  #raw(args, { input, env = {} } = {}) {
+    try {
+      return execFileSync('git', [...SAFE_CONFIG, ...args], {
+        cwd: this.#repo, input, env: gitEnv(env), timeout: 60_000, maxBuffer: 256 * 1024 * 1024,
+        stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true,
+      });
+    } catch (e) {
+      throw classify(e && e.stderr, e && (e.code === 'ETIMEDOUT' || e.killed));
+    }
+  }
+
+  /** Every file of a commit: path to `{mode, sha}`. */
+  #entries(commit) {
+    const out = new Map();
+    if (!commit) return out;
+    for (const record of this.#raw(['ls-tree', '-r', '-z', '--full-tree', commit]).toString('utf8').split('\0')) {
+      if (!record) continue;
+      const tab = record.indexOf('\t');
+      const [mode, , sha] = record.slice(0, tab).split(' ');
+      out.set(record.slice(tab + 1), { mode, sha });
+    }
+    return out;
+  }
+
+  #blobs(shas) {
+    const out = new Map();
+    const wanted = [...new Set(shas)];
+    if (!wanted.length) return out;
+    const all = this.#raw(['cat-file', '--batch'], { input: `${wanted.join('\n')}\n` });
+    let at = 0;
+    for (const sha of wanted) {
+      const end = all.indexOf(10, at);
+      const size = Number(all.subarray(at, end).toString('utf8').split(' ')[2]);
+      if (!Number.isInteger(size)) throw new GitError('git_failed');
+      out.set(sha, new Uint8Array(all.subarray(end + 1, end + 1 + size)));
+      at = end + size + 2;
+    }
+    return out;
+  }
+
+  /** What only this device keeps of a merge: theirs of each file that could not be merged. */
+  #keepAside(setAside) {
+    return setAside.map(({ path, content }) => {
+      const mark = createHash('sha256').update(content).digest('hex').slice(0, 16);
+      const kept = join('sync', 'set-aside', `${path.replaceAll('/', '__')}.${mark}`);
+      mkdirSync(join(this.#local, 'sync', 'set-aside'), { recursive: true, mode: 0o700 });
+      writeFileSync(join(this.#local, kept), content, { mode: 0o600 });
+      return { path, kept_at: join('local', kept) };
+    });
+  }
+
+  /**
+   * Makes the ordinary merge commit of HEAD and `target` without touching the
+   * working tree or HEAD. Knowledge, records and notes merge in the core (with
+   * `resolve` for the course's records); anything else both sides changed is
+   * refused.
+   */
+  #buildMerge({ ours, target, base, allowed, resolve }) {
+    const [was, mine, theirs] = [base, ours, target].map((c) => this.#entries(c));
+    const same = (a, b) => a?.sha === b?.sha && a?.mode === b?.mode;
+    for (const path of new Set([...was.keys(), ...theirs.keys()])) {
+      const [b, t] = [was.get(path), theirs.get(path)];
+      if (same(b, t)) continue;
+      if (!allowed(path) || (t && t.mode !== (path.startsWith('courses/') ? '160000' : '100644'))) {
+        throw new ApiError(409, 'unexpected_remote_content');
+      }
+    }
+    const result = new Map();
+    const pins = [];
+    const trees = [new Map(), new Map(), new Map()];
+    const synced = new Set();
+    for (const path of new Set([...mine.keys(), ...theirs.keys()])) {
+      const [b, o, t] = [was.get(path), mine.get(path), theirs.get(path)];
+      const plain = [b, o, t].every((e) => !e || e.mode === '100644');
+      if (plain && coreSync.synced(path)) { synced.add(path); continue; }
+      const course = path.startsWith('courses/');
+      let chosen;
+      if (same(o, t) || same(t, b)) chosen = o;
+      else if (same(o, b)) chosen = t;
+      else throw new ApiError(409, course ? 'course_pin_unavailable' : 'diverged');
+      // Never follow a new source URL or silently change the mounted set.
+      if (!same(chosen, o) && (path === '.gitmodules' || (course && (!o || !chosen)))) {
+        throw new ApiError(409, 'course_pin_unavailable', { detail: 'the mounted courses differ; no merge made' });
+      }
+      if (course && !same(chosen, o)) pins.push({ id: path.slice('courses/'.length), old: o.sha, next: chosen.sha });
+      if (chosen) result.set(path, chosen);
+    }
+    const seeds = new Set(this.#modules().filter((m) => m.url === `../seeds/${m.series_id}.git`).map((m) => m.series_id));
+    if (pins.some(({ id }) => !seeds.has(id))) {
+      throw new ApiError(409, 'course_pin_unavailable', { detail: 'a course pin changed; no merge made' });
+    }
+
+    const sides = [was, mine, theirs];
+    const blobs = this.#blobs(sides.flatMap((side) => [...side].filter(([p]) => synced.has(p) || was.has(p))
+      .filter(([p, e]) => e.mode === '100644' && coreSync.synced(p)).map(([, e]) => e.sha)));
+    sides.forEach((side, i) => {
+      for (const [path, e] of side) {
+        if (e.mode === '100644' && coreSync.synced(path)) trees[i].set(path, blobs.get(e.sha));
+      }
+    });
+    const merged = coreSync.merge(trees[0], trees[1], trees[2], resolve);
+
+    for (const [path, content] of merged.tree) {
+      const old = mine.get(path);
+      const unchanged = old && Buffer.compare(Buffer.from(trees[1].get(path) ?? []), Buffer.from(content)) === 0;
+      const sha = unchanged ? old.sha
+        : this.#raw(['hash-object', '-w', '--no-filters', '--stdin'], { input: content }).toString('utf8').trim();
+      result.set(path, { mode: '100644', sha });
+    }
+
+    const index = join(this.#local, 'merge.index');
+    rmSync(index, { force: true });
+    try {
+      const env = { GIT_INDEX_FILE: index };
+      this.#raw(['read-tree', ours], { env });
+      const none = '0'.repeat(ours.length);
+      const changes = [...mine.keys()].filter((p) => !result.has(p)).map((p) => `0 ${none}\t${p}\0`)
+        .concat([...result].filter(([p, e]) => !same(e, mine.get(p))).map(([p, e]) => `${e.mode} ${e.sha}\t${p}\0`));
+      if (changes.length) this.#raw(['update-index', '-z', '--index-info'], { env, input: changes.join('') });
+      const tree = this.#raw(['write-tree'], { env }).toString('utf8').trim();
+      const commit = this.#raw(['commit-tree', tree, '-p', ours, '-p', target, '-m',
+        'Learning Studio: merge synced progress']).toString('utf8').trim();
+      return { commit, pins, bothKept: merged.bothKept, setAside: merged.setAside };
+    } finally {
+      rmSync(index, { force: true });
+    }
+  }
+
+  /**
+   * Undoes the working tree of a merge that was cut off before HEAD moved. Only
+   * files still as the merge wrote (or removed) them are put back, so nothing
+   * written since is lost.
+   */
+  #recoverMerge() {
+    const record = join(this.#local, 'merge.json');
+    if (!existsSync(record) || existsSync(join(this.#repo, '.git', 'index.lock'))) return;
+    let from = null;
+    let to = null;
+    try { ({ from, to } = JSON.parse(readFileSync(record, 'utf8'))); } catch { /* cut off while written */ }
+    const oid = (x) => typeof x === 'string' && /^[0-9a-f]{40,64}$/.test(x);
+    if (oid(from) && oid(to) && (this.#try(['rev-parse', 'HEAD']) || '').trim() === from) {
+      const [old, next] = [this.#entries(from), this.#entries(to)];
+      for (const path of new Set([...old.keys(), ...next.keys()])) {
+        const [o, n] = [old.get(path), next.get(path)];
+        if (o?.sha === n?.sha) continue;
+        if (path.startsWith('courses/')) {
+          try { this.#courseGit(path.slice('courses/'.length), ['checkout', '--detach', o.sha]); } catch { /* reported by status */ }
+          continue;
+        }
+        const file = join(this.#repo, path);
+        const now = existsSync(file)
+          ? this.#raw(['hash-object', '--no-filters', '--stdin'], { input: readFileSync(file) }).toString('utf8').trim()
+          : null;
+        if (now !== (n?.sha ?? null)) continue;
+        if (o) this.#git(['checkout', from, '--', path]);
+        else {
+          this.#try(['rm', '--cached', '-q', '--ignore-unmatch', '--', path]);
+          rmSync(file, { force: true });
+        }
+      }
+      this.#try(['reset', '-q', from, '--']);
+    }
+    rmSync(record, { force: true });
+  }
+
+  /**
+   * Explicit sync: fast-forward when possible, a pristine bootstrap is
+   * replaced, and two sides are merged. Never forced, never rewritten; a push
+   * that loses a race starts over.
+   */
+  async sync({ push, ...host }) {
     if (!this.remoteUrl()) throw new ApiError(409, 'no_remote');
+    this.#assertWriter();
+    this.#recoverMerge();
+    const total = { pulled: 0, pushed: false };
+    for (let attempt = 1; ; attempt += 1) {
+      const { pulled, bothKept, setAside } = await this.#pull(host);
+      total.pulled += pulled;
+      if (bothKept.length) total.both_kept = [...new Set([...(total.both_kept || []), ...bothKept])];
+      if (setAside.length) total.set_aside = [...(total.set_aside || []), ...setAside];
+      if (!push) return total;
+      this.#assertWriter();
+      try {
+        await runGitAsync(['push', '--recurse-submodules=no', 'origin', 'main'], { cwd: this.#repo });
+        total.pushed = true;
+        return total;
+      } catch (e) {
+        if (e?.code !== 'diverged' || attempt >= 4) throw e;
+      }
+    }
+  }
+
+  async #pull({ beforeMerge, afterMerge, allowed, validate, validateState = null, resolve }) {
     this.#requireClean();
     await runGitAsync(['fetch', '--no-recurse-submodules', '--no-tags', 'origin'], { cwd: this.#repo });
     // The learner may have changed progress while the fetch was in flight.
     this.#requireClean();
-    let pulled = 0;
+    const done = { pulled: 0, bothKept: [], setAside: [] };
     const target = this.#try(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'])?.trim();
-    if (target) {
-      const ours = this.#git(['rev-parse', 'HEAD']).trim();
-      const base = this.#try(['merge-base', ours, target])?.trim();
-      if (base !== target) {
-        const restore = base !== ours;
-        if (restore && !this.#onlyBootstrap()) throw new ApiError(409, 'diverged');
-        const pins = this.#incomingPins(target, allowed);
-        const pulledFiles = (this.#try(['diff', '--name-only', '-z', '--no-renames', 'HEAD', target, '--']) || '')
-          .split('\0').filter(Boolean);
-        pulled = Number(this.#git(['rev-list', '--count', `${ours}..${target}`]).trim());
-        const moved = [];
-        let rollbackSucceeded = true;
-        let rolledBack = false;
-        beforeMerge();
+    if (!target) return done;
+    const ours = this.#git(['rev-parse', 'HEAD']).trim();
+    const base = this.#try(['merge-base', ours, target])?.trim();
+    if (base === target) return done;
+    const restore = base !== ours && this.#onlyBootstrap();
+    const merge = base !== ours && !restore
+      ? this.#buildMerge({ ours, target, base, allowed, resolve }) : null;
+    const next = merge ? merge.commit : target;
+    const pins = merge ? merge.pins : this.#incomingPins(target, allowed);
+    const pulledFiles = (this.#try(['diff', '--name-only', '-z', '--no-renames', 'HEAD', next, '--']) || '')
+      .split('\0').filter(Boolean);
+    done.pulled = Number(this.#git(['rev-list', '--count', `${ours}..${target}`]).trim());
+    // Kept before anything is changed, so that nothing is lost however this ends.
+    if (merge) {
+      done.bothKept = merge.bothKept;
+      done.setAside = this.#keepAside(merge.setAside);
+    }
+    const moved = [];
+    let rollbackSucceeded = true;
+    let rolledBack = false;
+    const record = join(this.#local, 'merge.json');
+    beforeMerge();
+    try {
+      writeFileSync(record, JSON.stringify({ from: ours, to: next }), { mode: 0o600 });
+      for (const pin of pins) {
+        this.#checkPin(pin.id, pin.old);
+        moved.push(pin);
+        this.#preparePin(pin, validate);
+      }
+      // Use the immutable object we checked, not a mutable remote ref.
+      let headMoved = false;
+      if (restore) this.#git(['reset', '--keep', '--no-recurse-submodules', next]);
+      else this.#git(['-c', 'submodule.recurse=false', 'merge', '--ff-only', '--no-edit', next]);
+      headMoved = true;
+      if (typeof validateState === 'function') {
         try {
-          for (const pin of pins) {
-            this.#checkPin(pin.id, pin.old);
-            moved.push(pin);
-            this.#preparePin(pin, validate);
+          validateState();
+        } catch (ve) {
+          if (headMoved) {
+            rolledBack = true;
+            this.#try(['reset', '--hard', '--no-recurse-submodules', ours]);
+            const nowHead = (this.#try(['rev-parse', 'HEAD']) || '').trim();
+            rollbackSucceeded = nowHead === ours;
           }
-          // Use the immutable object we checked, not a mutable remote ref.
-          let headMoved = false;
-          if (restore) this.#git(['reset', '--keep', '--no-recurse-submodules', target]);
-          else this.#git(['-c', 'submodule.recurse=false', 'merge', '--ff-only', '--no-edit', target]);
-          headMoved = true;
-          if (typeof validateState === 'function') {
-            try {
-              validateState();
-            } catch (ve) {
-              if (headMoved) {
-                rolledBack = true;
-                this.#try(['reset', '--hard', '--no-recurse-submodules', ours]);
-                const nowHead = (this.#try(['rev-parse', 'HEAD']) || '').trim();
-                rollbackSucceeded = nowHead === ours;
-              }
-              if (!rollbackSucceeded) {
-                throw new ApiError(500, 'remote_state_rollback_failed', { detail: 'head_mismatch_after_rollback' });
-              }
-              throw ve;
-            }
+          if (!rollbackSucceeded) {
+            throw new ApiError(500, 'remote_state_rollback_failed', { detail: 'head_mismatch_after_rollback' });
           }
-        } catch (e) {
-          this.#restorePins(moved);
-          throw e;
-        } finally {
-          afterMerge(rolledBack ? [] : pulledFiles);
+          throw ve;
         }
       }
+      rmSync(record, { force: true });
+    } catch (e) {
+      this.#recoverMerge();
+      this.#restorePins(moved);
+      throw e;
+    } finally {
+      afterMerge(rolledBack ? [] : pulledFiles);
     }
-    let pushed = false;
-    if (push) {
-      this.#assertWriter();
-      await runGitAsync(['push', '--recurse-submodules=no', 'origin', 'main'], { cwd: this.#repo });
-      pushed = true;
-    }
-    return { pulled, pushed };
+    return done;
   }
 }

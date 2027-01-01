@@ -1,7 +1,11 @@
 /**
  * @fileoverview Human-taken and LLM-directed study notes for Learning Studio.
  *
- * Notes persist as newline-delimited JSON under the private learner repository:
+ * New notes are Markdown files with anchors, as in the app
+ * (`notes_markdown.mjs`). Older notes stay where they are and are read with
+ * them; one the app has copied is shown, edited and deleted as its copy.
+ *
+ * Older notes persist as newline-delimited JSON under the private learner repository:
  *
  *   ${dataRoot}/learner_repo/notes/<scope>.jsonl
  *
@@ -24,6 +28,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { RESERVED_SERIES_IDS } from './git_repo.mjs';
 import { ApiError } from './inbox_reducer.mjs';
+import { FILE_NOTE_ID_RE, MarkdownNotes } from './notes_markdown.mjs';
 import { sanitizePersonaFragment } from './prompt_overrides.mjs';
 import { validateAgentId } from './settings.mjs';
 import { SERIES_ID_RE } from './storage.mjs';
@@ -233,7 +238,7 @@ export function validateScope(raw, { defaultStandalone = false } = {}) {
 
 /** Validates a note ID (`N-<ts>-<hex8>`). */
 export function validateNoteId(raw) {
-  if (typeof raw !== 'string' || !NOTE_ID_RE.test(raw)) {
+  if (typeof raw !== 'string' || !(NOTE_ID_RE.test(raw) || FILE_NOTE_ID_RE.test(raw))) {
     throw new ApiError(400, 'invalid_note_id');
   }
   return raw;
@@ -509,18 +514,24 @@ export class NotesStore {
   #onMaterialized;
   #maxFileBytes;
   #rev = null;
+  #markdown;
 
   /**
    * @param {{dataRoot: ?string, lock?: ?Object, now?: function(): number,
    *          onMaterialized?: ?function(Array<string>, Object): void,
-   *          maxFileBytes?: number}} options
+   *          maxFileBytes?: number, courseOf?: Function, onTaken?: Function}} options
+   *     `courseOf` and `onTaken` as in `MarkdownNotes`.
    */
-  constructor({ dataRoot, lock = null, now = Date.now, onMaterialized = null, maxFileBytes = NOTE_LIMITS.max_file_bytes } = {}) {
+  constructor({
+    dataRoot, lock = null, now = Date.now, onMaterialized = null, maxFileBytes = NOTE_LIMITS.max_file_bytes,
+    courseOf, onTaken,
+  } = {}) {
     this.#root = typeof dataRoot === 'string' && dataRoot && isAbsolute(dataRoot) ? resolve(dataRoot) : null;
     this.#lock = lock;
     this.#now = now;
     this.#onMaterialized = onMaterialized;
     this.#maxFileBytes = Number.isInteger(maxFileBytes) && maxFileBytes > 0 ? maxFileBytes : NOTE_LIMITS.max_file_bytes;
+    this.#markdown = this.#root ? new MarkdownNotes({ dataRoot: this.#root, now, courseOf, onTaken }) : null;
   }
 
   get notesDir() { return this.#root ? join(this.#root, 'learner_repo', 'notes') : null; }
@@ -651,8 +662,61 @@ export class NotesStore {
     this.#notify(file);
   }
 
+  /** The Markdown notes, and whether an older line with an id has been copied to them. */
+  #copies() {
+    if (!this.#markdown || !checkExistingDir(this.#root, this.notesDir)) return { notes: [], copied: () => false };
+    return this.#markdown.read();
+  }
+
+  /** Reports what was written through the core. */
+  #written() {
+    const paths = [...new Set(this.#markdown.takeWritten())];
+    if (!paths.length) return;
+    this.bumpRevision();
+    if (!this.#onMaterialized) return;
+    try {
+      this.#onMaterialized(paths, { significant: true, label: COMMIT_LABEL });
+    } catch { /* Git bookkeeping must never fail a note write */ }
+  }
+
+  /** One note may be no larger than a file of older notes. */
+  #assertSize(note) {
+    if (Buffer.byteLength(JSON.stringify(note), 'utf8') > this.#maxFileBytes) {
+      throw new ApiError(413, 'notes_too_large', { max_bytes: this.#maxFileBytes });
+    }
+  }
+
+  /** Takes a note's line out of every older file; the other lines keep their bytes. */
+  #deleteOlder(noteId) {
+    for (const scope of this.#availableScopes()) {
+      const file = join(this.notesDir, `${scope}.jsonl`);
+      const realRoot = realpathSync(this.#root);
+      if (!checkNoSymlinkFile(realRoot, file)) continue;
+      const data = readFileSync(file, 'latin1');
+      const kept = data.split(/(?<=\n)/).filter((line) => {
+        try { return JSON.parse(line).note_id !== noteId; } catch { return true; }
+      }).join('');
+      if (kept === data) continue;
+      atomicWriteNoFollow(realRoot, file, Buffer.from(kept, 'latin1'));
+      this.bumpRevision();
+      this.#notify(file);
+    }
+  }
+
+  /** Notes in a scope in both forms, for the limit on how many there may be. */
+  #count(scope) {
+    const { notes, copied } = this.#copies();
+    return this.#readScope(scope).filter((n) => !copied(n.note_id)).length +
+      notes.filter((n) => n.scope === scope).length;
+  }
+
   #findNote(noteId, scope = undefined) {
     const explicit = scope !== undefined && scope !== null;
+    const { notes: markdown, copied } = this.#copies();
+    const inScope = explicit ? validateScope(scope) : null;
+    const copy = markdown.find((n) => n.note_id === noteId && (!explicit || n.scope === inScope));
+    if (copy) return { scope: copy.scope, notes: [copy], index: 0, markdown: true };
+    if (copied(noteId)) return null;
     const scopes = explicit ? [validateScope(scope)] : this.#availableScopes();
     for (const s of scopes) {
       let notes;
@@ -693,11 +757,14 @@ export class NotesStore {
       ? validateAuthor(field(filter, 'author'))
       : null;
 
-    const scopes = scope ? [scope] : this.#availableScopes();
+    const { notes: markdown, copied } = this.#copies();
+    const scopes = [...new Set(scope ? [scope]
+      : [...this.#availableScopes(), ...markdown.map((n) => n.scope)])].sort();
     const hasContentFilter = Boolean(seriesId || lectureId || segmentId || conceptId || propositionId || paperId || pinnedOnly || author || tag || query);
     const matched = [];
     for (const s of scopes) {
-      for (const n of this.#readScope(s, { isolate: true })) {
+      const older = this.#readScope(s, { isolate: true }).filter((n) => n.unreadable || !copied(n.note_id));
+      for (const n of [...older, ...markdown.filter((m) => m.scope === s)]) {
         if (n.unreadable) {
           if (!hasContentFilter) matched.push(n);
           continue;
@@ -766,8 +833,7 @@ export class NotesStore {
     if (!title && !bodyMd && !directedInstruction) {
       throw new ApiError(400, 'empty_note');
     }
-    const existing = this.#readScope(scope);
-    if (existing.length + pendingCount >= NOTE_LIMITS.notes_per_scope) {
+    if (this.#count(scope) + pendingCount >= NOTE_LIMITS.notes_per_scope) {
       throw new ApiError(400, 'notes_limit_reached', { max: NOTE_LIMITS.notes_per_scope });
     }
     const sample = {
@@ -779,12 +845,7 @@ export class NotesStore {
       created_at: '1970-01-01T00:00:00.000Z',
       updated_at: '1970-01-01T00:00:00.000Z',
     };
-    const projectedBytes = Buffer.byteLength(
-      `${[...existing, sample].map((n) => JSON.stringify(n)).join('\n')}\n`, 'utf8',
-    );
-    if (projectedBytes > this.#maxFileBytes) {
-      throw new ApiError(413, 'notes_too_large', { max_bytes: this.#maxFileBytes });
-    }
+    this.#assertSize(sample);
     return { scope };
   }
 
@@ -863,11 +924,10 @@ export class NotesStore {
       throw new ApiError(400, 'empty_note');
     }
 
-    const existing = this.#readScope(scope);
-    if (existing.length >= NOTE_LIMITS.notes_per_scope) {
+    if (this.#count(scope) >= NOTE_LIMITS.notes_per_scope) {
       throw new ApiError(400, 'notes_limit_reached', { max: NOTE_LIMITS.notes_per_scope });
     }
-    const existingIds = new Set(existing.map((n) => n.note_id));
+    const existingIds = new Set([...this.#readScope(scope), ...this.#copies().notes].map((n) => n.note_id));
     const nowMs = this.#now();
     const iso = new Date(nowMs).toISOString();
     const note = {
@@ -886,8 +946,11 @@ export class NotesStore {
       updated_at: iso,
     };
 
-    existing.push(note);
-    this.#writeScope(scope, existing);
+    // Refuses a symlinked notes folder before anything is written.
+    this.#assertSize(note);
+    ensureRealDir(this.#root, this.notesDir);
+    this.#markdown.create(note);
+    this.#written();
 
     const out = { ok: true, note: cloneNote(note) };
     if (directToLlm || directedInstruction !== null) {
@@ -964,8 +1027,14 @@ export class NotesStore {
       throw new ApiError(400, 'empty_note');
     }
 
-    hit.notes[hit.index] = next;
-    this.#writeScope(hit.scope, hit.notes);
+    if (hit.markdown) {
+      this.#assertSize(next);
+      this.#markdown.update(next, prev);
+      this.#written();
+    } else {
+      hit.notes[hit.index] = next;
+      this.#writeScope(hit.scope, hit.notes);
+    }
 
     const out = { ok: true, note: cloneNote(next) };
     const newInstructionSupplied = own(data, 'directed_instruction') &&
@@ -997,8 +1066,15 @@ export class NotesStore {
       : undefined;
     const hit = this.#findNote(noteId, requestedScope);
     if (!hit) throw new ApiError(404, 'note_not_found');
-    hit.notes.splice(hit.index, 1);
-    this.#writeScope(hit.scope, hit.notes);
+    if (hit.markdown) {
+      // The older files first, so that the text is gone from them too.
+      this.#deleteOlder(noteId);
+      this.#markdown.remove(noteId);
+      this.#written();
+    } else {
+      hit.notes.splice(hit.index, 1);
+      this.#writeScope(hit.scope, hit.notes);
+    }
     return { ok: true, deleted: true, note_id: noteId, scope: hit.scope };
   }
 

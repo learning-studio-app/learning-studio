@@ -6,13 +6,14 @@ Self-contained, **course-free** Claude Code plugin bundling:
   and `.mcp.json`.
 - `.claude-plugin/marketplace.json` — marketplace catalog entry for publishing.
 - `.mcp.json` — zero-dependency Node.js stdio MCP 2024-11-05 server
-  (`${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs` — **33 tools**, **9 resources**, plus
+  (`${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs` — **47 tools**, **9 resources**, plus
   2 resource templates).
 - `commands/` — `/learn`, `/create-course`, `/evolve-course`,
   `/book-to-course`, `/paper-reader`, `/study-notes`.
-- `skills/` — all **6 portable Agent Skills** (`learning-tutor`,
+- `skills/` — all **8 portable Agent Skills** (`learning-companion`,
+  `learning-tutor`,
   `course-author`, `course-evolve`, `book-to-course`, `paper-reader`,
-  `study-notes`).
+  `study-notes`, `nudge`).
 - `engine/` — Learning Studio's shared course-free ESM runtime, web UI, and
   offline parent catalog snapshot (populated when built via
   `scripts/build_platforms.sh`; zero bundled courses, media, or labs by
@@ -66,7 +67,7 @@ By default the MCP server stores learner data, `settings.json`, and
 
 | Command | Purpose |
 |---|---|
-| `/learn [lecture or question]` | Inspect current lecture, record a pinned question, submit remediation proposals, or open the web UI. |
+| `/learn [lecture or question]` | Teach the lesson in chat from where you stopped, or record and answer a question. |
 | `/create-course <objective>` | Initialize a new course repo, build & review its concept graph, then author lectures `n` at a time. |
 | `/evolve-course <request>` | Branch an existing course, apply updates safely, and push to your fork for a PR. |
 | `/book-to-course <book>` | Map book chapters into a new or existing course with original explanations and exact citations. |

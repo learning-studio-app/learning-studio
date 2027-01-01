@@ -46,7 +46,7 @@ and on every exercise card:
 | **Explore** (default when empty) | **Course Catalog**: when no course is mounted, offers **Mount from Git URL…**, **Connect Remote Catalog**, and **+ Create Course**; otherwise leads with a resume hero, explicit `available · planned` counts, and **Preview map** for previews. **Concept Map**: opens on the selected concept and its direct neighbors (with **Full map**, jump-to-match search, **Back**, **List** view, cited propositions in the inspector, and **Resume this step**). |
 
 Top-bar actions include:
-- **Notes** — slide-over drawer (`learner_repo/notes/<scope>.jsonl`) for creating,
+- **Notes** — slide-over drawer (`learner_repo/notes/`) for creating,
   filtering, pinning, editing, deleting, exporting as Markdown, and sending
   anchored human or LLM-directed notes (`LEARNING_STUDIO_NOTE_V1`).
 - **Companion** — always-visible button opening the compact **Study Companion**
@@ -147,7 +147,7 @@ soon as the tutor writes it.
 ## Protocol markers & MCP surface
 
 `rules/AGENTS.md` triggers **only** when a message starts with one of the **8**
-protocol markers below, routing to the matching skill among the **6** portable
+protocol markers below, routing to the matching skill among the **7** portable
 skills (`skills/` and byte-identical `plugin/skills/`):
 
 | First-line marker | Skill(s) | Purpose |
@@ -163,12 +163,12 @@ skills (`skills/` and byte-identical `plugin/skills/`):
 
 The bundled zero-dependency stdio MCP `2024-11-05` server (`mcp/server.mjs`,
 registered automatically in Antigravity via `mcp_config.json`) exposes
-**33 tools** and **9 static resources** (plus 2 templates covering lectures and
-all 6 skills), coordinating with the sidecar through `local/.writer.lock` and
+**47 tools** and **9 static resources** (plus 2 templates covering lectures and
+all 8 skills), coordinating with the sidecar through `local/.writer.lock` and
 `local/.writer.endpoint` in either boot order (with `inbox/` retained as a
 fallback when MCP tools are unavailable):
 
-- **Learning loop & review (10):** `learning_studio_status`, `get_current_lecture`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
+- **Learning loop & review (13):** `learning_studio_status`, `get_current_lecture`, `get_next_step`, `submit_quiz_answer`, `update_progress`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
 - **Notes (3):** `list_notes`, `save_note`, `delete_note`.
 - **Paper reader (9):** `open_paper`, `list_papers`, `get_paper`, `update_paper`, `probe_paper`, `list_paper_code`, `read_paper_code`, `save_paper_code`, `request_paper_code_scaffold`.
 - **Settings & prompts (5):** `get_settings`, `update_settings`, `get_prompt_overrides` (read-only; `update_prompt_override` and `reset_prompt_override` are UI-only in **Settings → Prompts** and return `403 ui_only_operation` over MCP).
@@ -193,7 +193,9 @@ history never mix.
     overlays/<series_id>/LXX.overlay.json     your changes to each base lecture
     overlays/<series_id>/course.overlay.json  index of your supplemental lessons
     overlays/<series_id>/lessons/SUP-….json   one file per supplemental lesson
-    notes/<scope>.jsonl                       anchored notes (<series_id> or standalone)
+    notes/<year>/<date>-<slug>.md             a note, as the app writes it
+    notes/anchors/<source>.jsonl              where each note belongs
+    notes/<scope>.jsonl                       older notes, still read (<series_id> or standalone)
     papers/<paper_id>/paper.json              paper metadata, probes & reading state
     papers/<paper_id>/code/<file>             reference snippets (never executed here)
     inbox/                           tutor proposals; ignored by Git
@@ -209,13 +211,15 @@ reproducible local bare seed also lives at `seeds/<series>.git/`.)*
 
 *   **Local only by default.** Each learning action becomes a small commit.
     Nothing is fetched or pushed unless you press a button.
-*   **Remote backup is opt-in, and it is a single-device backup.** In
+*   **Remote backup and sync are opt-in.** In
     **Settings → Repositories & Sync** you can set a private `https://` origin
     and then **Pull** or **Pull & push**. A push uploads your whole learning
     history (excluding untracked binary PDFs in `local/papers/`,
     `prompt_overrides/`, `settings.json`, and `inbox/`). Commit subjects are
-    generic and never contain learner text. A pull fast-forwards only:
-    histories that have diverged are never merged. On a fresh machine, a pull
+    generic and never contain learner text. When two devices have both gone
+    on, a pull merges them with an ordinary merge commit; nothing is forced or
+    rewritten, and a file that cannot be merged is kept in `local/` and
+    reported. On a fresh machine, a pull
     restores your backup automatically only when the local repository still
     holds nothing but its pristine bootstrap history — either the single
     zero-course bootstrap commit (`Initialise private learner repository`, with
@@ -442,7 +446,7 @@ the card says that.
 plugin.json   README.md   install.sh   package_portable.sh
 assets/logo.svg
 rules/AGENTS.md                      routes all 8 LEARNING_STUDIO_*_V1 markers
-skills/                              6 portable skills (byte-identical to ../skills/)
+skills/                              8 portable skills (byte-identical to ../skills/)
 sidecars/learning_studio/
   sidecar.json   package.json   main.mjs
   lib/          gap engine, FSRS, probe, propositions, prompt overrides, notes,
@@ -460,7 +464,7 @@ Pure Node.js ESM with built-in modules only. Tests:
 
 ```shell
 cd sidecars/learning_studio
-node test/run_all.mjs        # or: node --test test/
+node test/run_all.mjs        # or: npm test
 ```
 
 `run_all.mjs` exists because some Node builds cannot discover files for
@@ -539,8 +543,8 @@ present.
     Manim animations and 26 technical diagrams. Distributed-training and Pallas
     labs run on simulated CPU devices / `interpret=True` locally; multi-host
     TPU/GPU hardware benchmarking requires your own accelerator environment.
-*   Git backup is a single-device backup with fast-forward pulls, not a sync
-    between machines that are both in use.
+*   Git sync runs only when you ask, and courses mounted on two devices must
+    match: differing course registrations or pins are not merged.
 *   YouTube watch windows are
     suggestions. The embedded YouTube player may not report its playhead to
     the pane (after loading it displays *time unavailable* instead of a live

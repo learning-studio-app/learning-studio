@@ -1,0 +1,126 @@
+{
+ "schema_version": 1,
+ "lecture_id": "L01",
+ "base_version": "1",
+ "base_sha256": "9d56541090ad3908e3efb081840b54c6f4b4a56dac4ae9f6557da2180a2ed3fa",
+ "revision": 3,
+ "updated_at": "2027-02-01T09:02:00.000Z",
+ "time_budget": {
+  "base_min": 120,
+  "added_min": 6,
+  "cap_min": 30,
+  "overflow_op_ids": []
+ },
+ "ops": [
+  {
+   "op_id": "OP-bb244ffc6b",
+   "seq": 1,
+   "created_at": "2027-02-01T09:02:00.000Z",
+   "updated_at": "2027-02-01T09:02:00.000Z",
+   "origin": {
+    "gap_id": "G-9a139bd97a",
+    "question_id": "Q-mzl284lc-7bfeabb4",
+    "source_lecture_id": "L01",
+    "concept_id": "math.jacobian",
+    "severity": "moderate",
+    "stage": "local"
+   },
+   "slot": "math.jacobian|L01|insert_bridge_card",
+   "type": "insert_bridge_card",
+   "generation": 0,
+   "anchor": {
+    "segment_id": "L01.S03",
+    "position": "after"
+   },
+   "status": "active",
+   "est_min": 4,
+   "payload": {
+    "concept_id": "math.jacobian",
+    "title": "Bridge: Jacobian matrix",
+    "body_md": "For f: ℝⁿ → ℝᵐ the Jacobian J ∈ ℝᵐˣⁿ collects every partial derivative, Jᵢⱼ = ∂fᵢ/∂xⱼ. It is the best linear map near x: f(x + v) ≈ f(x) + J·v. Forward mode computes J·v (a column combination); reverse mode computes uᵀ·J (a row combination). A scalar loss has m = 1, so one reverse pass yields the whole gradient.",
+    "resources": [
+     {
+      "title": "The Jacobian matrix",
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=bohL918kXQk",
+      "youtube_id": "bohL918kXQk"
+     }
+    ]
+   }
+  },
+  {
+   "op_id": "OP-caa06b1195",
+   "seq": 2,
+   "created_at": "2027-02-01T09:02:00.000Z",
+   "updated_at": "2027-02-01T09:02:00.000Z",
+   "origin": {
+    "gap_id": "G-9a139bd97a",
+    "question_id": "Q-mzl284lc-7bfeabb4",
+    "source_lecture_id": "L01",
+    "concept_id": "math.jacobian",
+    "severity": "moderate",
+    "stage": "local"
+   },
+   "slot": "math.jacobian|L01|insert_pop_question|math.jacobian.RQ1",
+   "type": "insert_pop_question",
+   "generation": 0,
+   "anchor": {
+    "segment_id": "L01.S03",
+    "position": "after"
+   },
+   "status": "active",
+   "est_min": 1,
+   "payload": {
+    "concept_id": "math.jacobian",
+    "quiz_id": "math.jacobian.RQ1",
+    "type": "mcq",
+    "prompt": "For f: ℝ³ → ℝ², what is the shape of the Jacobian?",
+    "explanation": "Rows index outputs (m = 2), columns index inputs (n = 3).",
+    "choices": [
+     "3 × 2",
+     "2 × 3",
+     "3 × 3",
+     "2 × 2"
+    ],
+    "answer_index": 1
+   }
+  },
+  {
+   "op_id": "OP-091821b946",
+   "seq": 3,
+   "created_at": "2027-02-01T09:02:00.000Z",
+   "updated_at": "2027-02-01T09:02:00.000Z",
+   "origin": {
+    "gap_id": "G-9a139bd97a",
+    "question_id": "Q-mzl284lc-7bfeabb4",
+    "source_lecture_id": "L01",
+    "concept_id": "math.jacobian",
+    "severity": "moderate",
+    "stage": "local"
+   },
+   "slot": "math.jacobian|L01|insert_pop_question|math.jacobian.RQ2",
+   "type": "insert_pop_question",
+   "generation": 0,
+   "anchor": {
+    "segment_id": "L01.S03",
+    "position": "after"
+   },
+   "status": "active",
+   "est_min": 1,
+   "payload": {
+    "concept_id": "math.jacobian",
+    "quiz_id": "math.jacobian.RQ2",
+    "type": "mcq",
+    "prompt": "f([x, y]) = [x·y, x + y]. What is J at [2, 3]?",
+    "explanation": "∂(xy)/∂x = y = 3, ∂(xy)/∂y = x = 2; the second row is [1, 1].",
+    "choices": [
+     "[[2, 3], [1, 1]]",
+     "[[3, 2], [1, 1]]",
+     "[[1, 1], [3, 2]]",
+     "[[6, 5], [1, 1]]"
+    ],
+    "answer_index": 1
+   }
+  }
+ ]
+}

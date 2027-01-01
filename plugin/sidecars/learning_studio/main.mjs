@@ -124,6 +124,7 @@ function attachManagedRoutes({ app, Response, wsOpts, dataRoot, live = false, ge
     get notes() { return activeWorkspace.notes; },
     get papers() { return activeWorkspace.papers; },
     get activity() { return activeWorkspace.activity; },
+    get knowledge() { return activeWorkspace.knowledge; },
     get standalonePropositions() { return activeWorkspace.standalonePropositions; },
     get inboxDir() { return activeWorkspace.inboxDir; },
     ensureInboxDir: () => activeWorkspace.ensureInboxDir(),
