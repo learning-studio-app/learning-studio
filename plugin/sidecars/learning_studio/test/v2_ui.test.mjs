@@ -2636,3 +2636,102 @@ test('20. Progress markers (green tick done, yellow visited), time stats drawer,
   await flushUntil(() => doc.getElementById('paper-pdf-fetch'), { label: 'Fetch PDF button visible' });
   assert.equal(doc.getElementById('paper-pdf-fetch').textContent, 'Fetch PDF');
 });
+
+
+test('21. Continuous PDF.js canvas reader: fit-width default, zoom stepping, outline jump, sidebar collapse, reuse & cleanup', async () => {
+  const curDir = copyFixtureWithPredictionsAndProps();
+  const app = await mountApp({ curriculumDir: curDir, hostMode: true });
+  const { doc, win } = app;
+
+  // Provide a minimal stub 2D canvas context + mocked PDF.js library.
+  let renderCalls = 0;
+  let cancelledCalls = 0;
+  let cleanedUp = 0;
+  let destroyed = 0;
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = () => ({ setTransform() {}, clearRect() {} });
+    }
+    return el;
+  };
+  win.pdfjsLib = {
+    GlobalWorkerOptions: { workerSrc: '' },
+    renderTextLayer: ({ container }) => {
+      const sp = origCreate('span');
+      sp.textContent = 'Scaling laws power law';
+      container.appendChild(sp);
+      return { promise: Promise.resolve(), cancel() {} };
+    },
+    getDocument: () => ({
+      promise: Promise.resolve({
+        numPages: 4,
+        getPage: async (n) => ({
+          getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale, scale }),
+          render: () => {
+            renderCalls += 1;
+            return { promise: Promise.resolve(), cancel() { cancelledCalls += 1; } };
+          },
+          getTextContent: async () => ({ items: [{ str: `Page ${n} Scaling laws power law` }] }),
+          getAnnotations: async () => [],
+        }),
+        getOutline: async () => [
+          { title: '1 Introduction', dest: [0], items: [] },
+          { title: '3 Empirical Results', dest: [2], items: [] },
+        ],
+        getDestination: async (d) => d,
+        getPageIndex: async (ref) => ref,
+        cleanup() { cleanedUp += 1; },
+        destroy() { destroyed += 1; },
+      }),
+    }),
+  };
+
+  doc.getElementById('tab-papers').click();
+  await flushUntil(() => doc.getElementById('paper-open-input'), { label: 'paper open form' });
+  setInput(doc.getElementById('paper-open-input'), '1706.03762', win);
+  doc.getElementById('paper-open-submit').click();
+  await flushUntil(() => doc.getElementById('paper-upload-input'), { label: 'upload control present' });
+
+  const uploadIn = doc.getElementById('paper-upload-input');
+  uploadIn.files = [fakeFile('scaling.pdf', SAMPLE_PDF)];
+  uploadIn.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await flushUntil(() => doc.getElementById('paper-pdf-stage')?.querySelectorAll('.pdf-page-slot').length === 4, { label: '4 continuous page slots mounted' });
+
+  // Fit-width default displays a numeric % zoom label (not duplicate "Fit").
+  const zoomLbl = doc.getElementById('paper-pdf-zoom-label');
+  assert.ok(zoomLbl && /^\d+%$/.test(zoomLbl.textContent), `expected numeric %, got ${zoomLbl && zoomLbl.textContent}`);
+  const initialPct = parseInt(zoomLbl.textContent, 10);
+  assert.equal(doc.getElementById('paper-pdf-fit-width').getAttribute('aria-pressed'), 'true');
+
+  // Zoom in steps upward from resolved fit scale.
+  doc.querySelector('[aria-label="Zoom in"]').click();
+  assert.ok(parseInt(doc.getElementById('paper-pdf-zoom-label').textContent, 10) > initialPct, 'zoom in increases %');
+
+  // Stage reuse: changing #paper-page does NOT destroy/remount #paper-pdf-stage.
+  const stageBefore = doc.getElementById('paper-pdf-stage');
+  setChange(doc.getElementById('paper-page'), '2', win);
+  assert.equal(doc.getElementById('paper-pdf-stage'), stageBefore, 'stage reused without tearing down');
+
+  // Expand reader collapses sidebar cleanly.
+  doc.getElementById('paper-sidebar-toggle').click();
+  assert.equal(doc.getElementById('paper-split').dataset.side, 'closed');
+  doc.getElementById('paper-sidebar-toggle').click();
+  assert.equal(doc.getElementById('paper-split').dataset.side, 'open');
+
+  // Outline drawer opens and jumps to page 3.
+  doc.getElementById('paper-pdf-outline-btn').click();
+  await flushUntil(() => doc.querySelector('.pdf-outline-item'), { label: 'outline items rendered' });
+  const items = doc.querySelectorAll('.pdf-outline-item');
+  assert.equal(items.length, 2);
+  items[1].click();
+  await flushUntil(() => doc.getElementById('paper-page').value === '3', { label: 'jumped to page 3' });
+
+  // Deleting PDF cleans up and destroys PDF.js document.
+  doc.getElementById('paper-pdf-delete').click();
+  await flushUntil(() => destroyed >= 1, { label: 'pdf doc destroyed on delete' });
+  assert.ok(cleanedUp >= 1, 'pdf doc cleaned up on delete');
+  assert.ok(renderCalls >= 1, 'at least one page rendered');
+  assert.ok(cancelledCalls >= 0, 'cancel count valid');
+});
