@@ -12,8 +12,9 @@ Zero-dependency, **course-free** VS Code extension integrating:
   - `Learning Studio: Open Settings`
 - **MCP server definition provider** (`learningStudio.mcp`) exposing the
   bundled zero-dependency stdio MCP 2024-11-05 server (`mcp/server.mjs` —
-  **33 tools**, **9 resources**, plus 2 resource templates).
-- **6 portable Agent Skills** (`skills/`): `learning-tutor`, `course-author`,
+  **36 tools**, **9 resources**, plus 2 resource templates).
+- **7 portable Agent Skills** (`skills/`): `learning-companion`,
+  `learning-tutor`, `course-author`,
   `course-evolve`, `book-to-course`, `paper-reader`, and `study-notes`.
 - **`@learning-studio` chat participant** with `/status`, `/ask`, `/create`,
   `/evolve`, and `/open`.
@@ -21,6 +22,14 @@ Zero-dependency, **course-free** VS Code extension integrating:
   - `learningStudio.parallelWorkers` (`1`–`8`, default `3`)
   - `learningStudio.dataDir` (default `~/.learning-studio`)
   - `learningStudio.nodePath` (default `node`)
+
+## Studying in chat
+
+Say "let's study", "continue" or "teach me L03" (or `/learn`): the agent follows
+`skills/learning-companion/SKILL.md` and runs the lesson in chat, one step at a
+time. `/learn <question>` records and answers the question, then offers to carry
+on. The browser UI is only needed for local video and lab files, or when you
+ask for it.
 
 ## Requirements
 

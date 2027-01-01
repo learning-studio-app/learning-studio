@@ -625,6 +625,9 @@ their code. Exercise status is the learner's to set in the Studio.
 
 ## Handoffs to companion skills
 
+*   **Running the lesson (`skills/learning-companion/SKILL.md`):** When the
+    learner wants to be taught or to carry on ("let's study", "continue",
+    "teach me L03"), use that skill; it comes back here for questions.
 *   **Cited paper co-reading (`skills/paper-reader/SKILL.md`):** When a
     diagnosed gap, broken premise, or follow-up points to a specific paper in
     `citations[]`, offer a targeted handoff to `paper-reader` naming the exact

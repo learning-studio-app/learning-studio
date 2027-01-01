@@ -118,6 +118,31 @@
     if (last < text.length) add(into, text.slice(last));
     return into;
   }
+  /* pure:table */
+  const isTableRow = (line) => /^\|.*\|$/.test(String(line || '').trim());
+  // A bar inside a code span (`max(|z|)`) is part of the cell, like an escaped one.
+  const tableCells = (line) => line.trim().slice(1, -1).replace(/`[^`]*`/g, (code) => code.replace(/\\?\|/g, '\\|'))
+    .split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  /** A pipe table starting at `lines[i]` (header, separator, rows), or null when it is ordinary text. */
+  function parseTable(lines, i) {
+    if (!isTableRow(lines[i]) || !isTableRow(lines[i + 1])) return null;
+    const head = tableCells(lines[i]);
+    const marks = tableCells(lines[i + 1]);
+    if (marks.length !== head.length || !marks.every((c) => /^:?-+:?$/.test(c))) return null;
+    const align = marks.map((c) => (c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : c.startsWith(':') ? 'left' : null));
+    const rows = [];
+    let end = i + 2;
+    for (; isTableRow(lines[end]); end += 1) {
+      const cells = tableCells(lines[end]);
+      rows.push(head.map((_, k) => cells[k] || ''));
+    }
+    return { head, align, rows, end };
+  }
+  /* pure:end */
+  function tableNode(t) {
+    const row = (cells, tag) => h('tr', null, cells.map((c, k) => inline(c, h(tag, t.align[k] ? { style: `text-align:${t.align[k]}` } : null))));
+    return h('div', { class: 'md-table', tabindex: '0' }, h('table', { style: `min-width:${t.head.length * 11}em` }, h('thead', null, row(t.head, 'th')), h('tbody', null, t.rows.map((r) => row(r, 'td')))));
+  }
   function md(text, cls = 'prose') {
     const root = h('div', { class: cls });
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
@@ -132,6 +157,15 @@
         const buf = [];
         for (i += 1; i < lines.length && !/^```/.test(lines[i].trim()); i++) buf.push(lines[i]);
         add(root, h('pre', { tabindex: '0' }, h('code', null, buf.join('\n'))));
+        continue;
+      }
+      const table = parseTable(lines, i);
+      if (table) {
+        flushPara();
+        // An indented table belongs to the list item above it.
+        if (list && /^\s{2,}/.test(line) && list.lastChild) add(list.lastChild, tableNode(table));
+        else { flushList(); add(root, tableNode(table)); }
+        i = table.end - 1;
         continue;
       }
       const heading = line.match(/^(#{1,4})\s+(.*)$/);
@@ -520,7 +554,7 @@
     props: { items: [], summary: null, loading: false, loadedSeries: null, query: '', status: '', error: null },
     prompts: { roles: [], loaded: false, loading: false, selected: 'tutor', detail: null, draftText: '', draftNote: '', dirty: false, busy: false, notice: null },
     ask: null, asked: [], draft: '', later: new Set(), tutors: new Map(),
-    scroll: new Map(), timerEnd: 0, timerSeg: null, disc: new Map(),
+    today: false, scroll: new Map(), timerEnd: 0, timerSeg: null, disc: new Map(),
     roadmapMode: 'evolved', flash: new Set(), focus: 'off',
     pollFailures: 0, pollTimer: null,
     activity: { stats: null, seriesStats: null, recentActions: [], filter: 'all', lastTickMs: Date.now(), pendingS: 0, timer: null, loading: false },
@@ -1068,6 +1102,7 @@
     N.stepKey = null; N.stepNotes = []; N.filters.scope = '';
     P.props = [];
     S.scroll.clear(); S.later.clear(); S.flash.clear();
+    if ($('reply-text')) $('reply-text').value = '';
     stopPlayer();
     dropBlobs();
     for (const d of [$('detail-dialog'), $('lecture-dialog'), $('materials-dialog')]) if (d.open) d.close();
@@ -1481,6 +1516,7 @@
     if (!seg) return;
     if (NARROW.matches) toggleOutline(false, { restoreFocus: false });
     if (id === S.segmentId && !S.detour) return;
+    endToday();
     saveScroll();
     flushStudyTime({ force: true });
     S.segmentId = id;
@@ -1660,14 +1696,20 @@
         h('span', { class: 'spacer' }),
         h('div', { class: 'seg-control focus-control', role: 'group', 'aria-label': 'Focus', id: 'focus-control' },
           h('span', { class: 'focus-label', 'aria-hidden': 'true' }, 'Focus'), focusBtn('stage', 'Stage'), focusBtn('notes', 'Notes'))),
+      h('div', { class: 'today measure', id: 'today-slot', role: 'region', 'aria-label': 'Today', hidden: true }),
       h('div', { class: 'sup-banner measure', id: 'sup-banner', hidden: true }),
       h('header', { class: 'step-head measure' },
         h('h1', { class: 'step-title', id: 'step-title', tabindex: '-1' }),
         h('div', { class: 'step-meta', id: 'step-meta' })),
-      h('section', { class: 'stage-area', id: 'stage-area', 'aria-label': 'Current activity' },
+      h('div', { class: 'teacher measure', id: 'teacher-line', hidden: true }),
+      h('section', { class: 'stage-area', id: 'stage-area', 'aria-label': 'Current activity', onpointerdown: () => { if (S.today) markTodaySeen(); } },
         h('div', { id: 'stage-media' }),
         h('div', { class: 'stage-resizer', id: 'stage-resizer', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Resize the stage', 'aria-valuemin': '160', 'aria-valuemax': '900', 'aria-valuenow': '400', tabindex: '0', hidden: true }),
         h('div', { class: 'stage-body measure', id: 'stage-body' })),
+      h('div', { class: 'teacher measure', id: 'teacher-after', hidden: true }),
+      h('form', { class: 'reply measure', id: 'reply-slot', onsubmit: sendReply },
+        h('input', { type: 'text', id: 'reply-text', maxlength: '4000', autocomplete: 'off', enterkeyhint: 'send', placeholder: 'Reply or ask…', 'aria-label': 'Reply or ask', title: 'Saved to your study plan, pinned to this step.', dataset: { fk: 'reply-text' } }),
+        h('button', { type: 'submit', class: 'btn', dataset: { fk: 'reply-send' } }, 'Send')),
       h('nav', { class: 'step-nav measure', id: 'step-nav', 'aria-label': 'Step navigation' }),
       h('div', { class: 'measure', id: 'ask-slot' }),
       h('div', { class: 'measure', id: 'ask-status' }),
@@ -2347,6 +2389,198 @@
         }, 'Ask tutor about my prediction'))));
   }
 
+  // ---------------------------------------------------------------------
+  // The teacher's line, the Today card and the reply field
+  // ---------------------------------------------------------------------
+  /* pure:teacher */
+  const conceptNames = (course, ids) => {
+    const all = (course && course.concept_graph && course.concept_graph.concepts) || [];
+    const names = ids.map((id) => `**${(all.find((c) => c.concept_id === id) || { title: id }).title}**`);
+    const shown = names.slice(0, 3);
+    if (names.length > 3) return `${shown.join(', ')} and ${names.length - 3} more`;
+    return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0];
+  };
+  /** Check ids of a quiz step that the learner is shown. */
+  const checksOf = (seg, lecture) => (seg.kind === 'quiz' ? (seg.content.quiz_ids || []).filter((id) => lecture.quiz_visibility[id]) : []);
+  /**
+   * One line in the teacher's voice for a step, from authored fields and learner
+   * state only, or null when there is nothing true and useful to say. `after`
+   * marks a line that belongs below the step (it talks about what is above it).
+   */
+  function teacherLine(seg, lecture, course) {
+    if (!seg || !lecture) return null;
+    const b = lecture.base;
+    const segs = b.segments;
+    const i = segs.findIndex((s) => s.segment_id === seg.segment_id);
+    if (i === 0 && !lecture.is_supplemental) {
+      const parts = new Set(segs.map((s) => (s.objective_ids || [])[0]).filter(Boolean)).size;
+      const pause = segs.some((s) => s.kind === 'break') ? ', with a break in the middle' : '';
+      return { text: `Lesson ${b.number}: ${plain(b.short_title || b.title)}. About ${b.duration_min} minutes${parts > 1 ? ` in ${parts} parts` : ''}${pause}. Stop whenever you like; I'll keep your place.` };
+    }
+    if (seg.kind === 'quiz') {
+      const ids = checksOf(seg, lecture);
+      if (!ids.length) return null;
+      const results = ids.map((id) => lecture.quiz_results[id]);
+      if (results.every(Boolean)) {
+        const right = results.filter((r) => r.correct).length;
+        return { after: true, text: `${right} of ${ids.length}. ${right === ids.length ? 'On we go.' : 'The explanations above are worth a second read.'}` };
+      }
+      return { text: `Let's see what stuck: ${ids.length === 1 ? 'one quick check' : `${ids.length} quick checks`}.` };
+    }
+    if (seg.kind === 'exercise') {
+      const labs = segs.filter((s) => s.kind === 'exercise');
+      const ex = b.exercises.find((e) => e.exercise_id === seg.content.exercise_id);
+      if (!ex) return null;
+      return { text: `Lab ${labs.findIndex((s) => s.segment_id === seg.segment_id) + 1} of ${labs.length}: ${plain(ex.title)}${ex.est_min ? `, about ${ex.est_min} minutes in class` : ''}.` };
+    }
+    if (seg.kind === 'reading') {
+      const met = new Set(segs.slice(0, i).flatMap((s) => s.concept_ids || []));
+      const fresh = (seg.concept_ids || []).filter((id) => !met.has(id));
+      if (!fresh.length) return null;
+      const covers = (s) => checksOf(s, lecture).flatMap((id) => {
+        const q = b.quizzes.find((x) => x.quiz_id === id);
+        return q ? q.concept_ids || [q.concept_id] : [];
+      });
+      const k = segs.findIndex((s, n) => n > i && covers(s).some((id) => fresh.includes(id)));
+      const checked = k < 0 ? '' : k === i + 1 && fresh.every((id) => covers(segs[k]).includes(id))
+        ? ' The check right after this covers what is new here.' : ` I'll check you on it at step ${k + 1}.`;
+      return { text: `This is where you meet ${conceptNames(course, fresh)}.${checked}` };
+    }
+    return null;
+  }
+
+  const REVIEW_TYPES = new Set(['insert_bridge_card', 'insert_pop_question', 'add_warmup_review', 'add_prereq_gate']);
+  /**
+   * What the Today card says and offers, from /api/course and /api/lecture:
+   * `{ text, primary, quiet }`, each button `{ label, go, id }`.
+   */
+  function todayPlan(course, lecture, lectureId, segmentId, stepTitle) {
+    const b = lecture.base;
+    const segs = b.segments;
+    const i = Math.max(0, segs.findIndex((s) => s.segment_id === segmentId));
+    const done = new Set(lecture.segments_done || []);
+    const road = course.roadmap || [];
+    const name = lecture.is_supplemental ? 'this added lesson' : lectureId;
+    const titleOf = (l) => plain(l.short_title || l.title);
+    const due = course.fsrs_due_count || 0;
+    const progress = Object.values((course.learner_state && course.learner_state.lecture_progress) || {});
+    const started = Boolean(course.learner_state.current && course.learner_state.current.lecture_id) || progress.some((p) => (p.segments_done || []).length);
+    const finished = segs.length > 0 && segs.every((s) => done.has(s.segment_id));
+    const atEnd = finished || (i > 0 && i === segs.length - 1);
+    const next = atEnd && !lecture.is_supplemental ? road[road.findIndex((l) => l.lecture_id === lectureId) + 1] : null;
+    const ahead = next && next.status === 'full' ? next : null;
+
+    const text = [];
+    let primary = { label: lecture.is_supplemental ? 'Continue' : `Continue ${lectureId}`, go: 'step', id: segs[i].segment_id };
+    if (!started) {
+      text.push(`This course is ${plural(road.length, 'lesson')}. We start with ${name}: ${titleOf(b)}, about ${b.duration_min} minutes.`);
+      primary.label = `Start ${lectureId}`;
+    } else if (atEnd) {
+      text.push(`You ${finished ? 'finished' : 'reached the end of'} ${name}.`);
+      if (ahead) {
+        text.push(`Next is ${ahead.lecture_id}: ${titleOf(ahead)}.`);
+        primary = { label: `Start ${ahead.lecture_id}`, go: 'lecture', id: ahead.lecture_id };
+      } else if (next) text.push(`${next.lecture_id} is planned but not available yet.`);
+      else if (finished && !lecture.is_supplemental) text.push('That is the last lesson of the course.');
+    } else {
+      const left = segs.slice(i).filter((s) => !done.has(s.segment_id)).reduce((n, s) => n + s.duration_min, 0);
+      text.push(`Welcome back. You stopped at step ${i + 1} of ${segs.length} in ${name}, on "${plain(stepTitle(segs[i]))}".`);
+      if (left) text.push(`${plural(left, 'minute')} of this lesson remain${left === 1 ? 's' : ''}.`);
+    }
+
+    const quiet = [];
+    const open = (lecture.overlay.ops || []).filter((o) => o.status === 'active' && REVIEW_TYPES.has(o.type) && o.est_min > 0);
+    if (due) {
+      text.push(`${plural(due, 'question')} ${due === 1 ? 'is' : 'are'} due for review.`);
+      quiet.push({ label: `Review first · ${plural(due, 'question')}`, go: 'due' });
+    } else if (open.length) {
+      const concept = open[0].payload && open[0].payload.concept_id;
+      const mine = concept ? open.filter((o) => o.payload && o.payload.concept_id === concept) : [open[0]];
+      const min = mine.reduce((n, o) => n + o.est_min, 0);
+      text.push(`Your review${concept ? ` of ${conceptNames(course, [concept])}` : ''} is still open (${min} min).`);
+      quiet.push({ label: `Review first · ${min} min`, go: 'review', id: open[0].op_id });
+    }
+    // Checks already passed over; at the end of a lesson that is all of them.
+    const skipped = (started ? segs.slice(0, atEnd ? segs.length : i) : [])
+      .map((s) => ({ s, n: checksOf(s, lecture).filter((id) => !lecture.quiz_results[id]).length }))
+      .filter((x) => x.n);
+    const checks = skipped.reduce((n, x) => n + x.n, 0);
+    if (checks) quiet.push({ label: checks === 1 ? 'Do the skipped check' : `Do the ${checks} checks`, go: 'step', id: skipped[0].s.segment_id });
+    return { text: text.join(' '), primary, quiet };
+  }
+  /* pure:end */
+
+  const todayKey = () => `ls.today.${S.seriesId || 'course'}`;
+  function todaySeen() {
+    try { return window.sessionStorage.getItem(todayKey()) === '1'; } catch { return false; }
+  }
+  function markTodaySeen() {
+    try { window.sessionStorage.setItem(todayKey(), '1'); } catch { /* storage unavailable */ }
+  }
+  /** The card is for opening a session: once the learner moves or answers, it does not come back. */
+  function endToday() {
+    if (!S.today) return;
+    S.today = false;
+    markTodaySeen();
+    const slot = $('today-slot');
+    if (slot) { clear(slot); slot.hidden = true; }
+    renderTeacherLine();
+  }
+  async function takeToday({ go, id }) {
+    endToday();
+    if (go === 'due') {
+      setLayout('gaps');
+      await loadFsrsDue();
+      renderGaps();
+      const section = $('fsrs-section');
+      if (section) section.scrollIntoView();
+      return;
+    }
+    if (go === 'review') { showOp(id); return; }
+    if (go === 'lecture') await studyLecture(id);
+    else goStep(id);
+    const title = $('step-title');
+    if (title) title.focus({ preventScroll: true });
+  }
+  function renderToday() {
+    const slot = $('today-slot');
+    if (!slot) return;
+    clear(slot);
+    slot.hidden = !S.today || !currentSegment() || Boolean(S.detour);
+    if (slot.hidden) return;
+    const plan = todayPlan(S.course, S.lecture, S.lectureId, S.segmentId, stepDisplayTitle);
+    const button = (a, cls, fk) => h('button', { type: 'button', class: cls, dataset: { fk }, onclick: () => takeToday(a) }, a.label);
+    add(slot, h('div', { class: 'teacher' }, inline(plan.text, h('p')), h('span', { class: 'teacher-tag' }, 'from the course')),
+      h('div', { class: 'today-actions' }, button(plan.primary, 'btn btn-primary btn-large', 'today-go'),
+        plan.quiet.map((a, k) => button(a, 'btn btn-ghost btn-large', `today-quiet-${k}`))));
+  }
+  function renderTeacherLine() {
+    const before = $('teacher-line');
+    const after = $('teacher-after');
+    if (!before || !after) return;
+    const seg = currentSegment();
+    // One voice at a time: not under the Today card, on an optional review, or where a prediction is still hidden.
+    const line = S.today || S.detour || (seg && isPredictionGated(seg)) ? null : teacherLine(seg, S.lecture, S.course);
+    for (const [el, on] of [[before, line && !line.after], [after, line && line.after]]) {
+      clear(el);
+      el.hidden = !on;
+      if (on) add(el, inline(line.text, h('p')), h('span', { class: 'teacher-tag' }, 'from the course'));
+    }
+  }
+  /** The field under the step: the same pinned ask as "Ask about this", sent at once. */
+  function sendReply(e) {
+    e.preventDefault();
+    const input = $('reply-text');
+    const text = input.value.trim();
+    if (!text || S.ask || !base()) return;
+    endToday();
+    pauseMedia();
+    S.ask = newAsk(null, text);
+    input.value = '';
+    renderAsk();
+    submitAsk();
+  }
+
   const STAGE = {
     video() {}, manim() {},
     diagram(root, seg) {
@@ -2759,6 +2993,9 @@
         if (hasPrediction(seg)) renderPredictionGate(body, seg);
         if (!gated) (STAGE[seg.kind] || STAGE.reading)(body, seg);
       }
+      renderToday();
+      renderTeacherLine();
+      $('reply-slot').hidden = Boolean(S.ask) || !seg;
       renderNav(seg);
       renderAskStatus();
       renderDetails(seg);
@@ -3126,6 +3363,8 @@
     const a = S.ask;
     const openBtn = $('ask-open');
     if (openBtn) openBtn.setAttribute('aria-expanded', String(Boolean(a)));
+    const reply = $('reply-slot');
+    if (reply) reply.hidden = Boolean(a) || !currentSegment();
     if (!a) { clear(root); return; }
     const item = a.question_id ? S.asked.find((x) => x.request_id === a.request_id) : null;
     const ta = h('textarea', {
@@ -3637,6 +3876,7 @@
     stopPlayer();
     flushStudyTime({ force: true });
     S.segmentId = null; S.detour = null; S.resume = null; S.scroll.clear();
+    endToday();
     setLecture(id, l);
     logClientAction('lecture_open', { lecture_id: id, label: `Opened ${id} · ${lectureName(l.base || l)}` });
     S.navGen += 1;
@@ -10224,6 +10464,7 @@
       S.coSeen = cur && cur.lecture_id === S.lectureId ? cursorKey(cur) : null;
       $('app').dataset.state = 'ready';
       banner('');
+      S.today = VIEW === 'studio' && !todaySeen();
       renderAll();
       if (notice) toast(notice);
       if (S.course.host.course_source === 'bundled_read_only' && S.course.host.git === 'git_unavailable') {

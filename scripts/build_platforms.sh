@@ -284,8 +284,8 @@ SKILL_COUNT=0
 for s in $SKILL_NAMES; do SKILL_COUNT=$((SKILL_COUNT + 1)); done
 SKILL_LIST="$(printf '%s' "$SKILL_NAMES" | tr '\n' ' ')"
 SKILL_LIST="${SKILL_LIST% }"
-if [ "$SKILL_COUNT" -lt 6 ]; then
-  warn "found $SKILL_COUNT skill(s) in $SKILLS_SRC ($SKILL_LIST); expected 6 once all portable skills are present"
+if [ "$SKILL_COUNT" -lt 7 ]; then
+  warn "found $SKILL_COUNT skill(s) in $SKILLS_SRC ($SKILL_LIST); expected 7 once all portable skills are present"
 fi
 
 LAB_NAMES=""

@@ -147,7 +147,7 @@ soon as the tutor writes it.
 ## Protocol markers & MCP surface
 
 `rules/AGENTS.md` triggers **only** when a message starts with one of the **8**
-protocol markers below, routing to the matching skill among the **6** portable
+protocol markers below, routing to the matching skill among the **7** portable
 skills (`skills/` and byte-identical `plugin/skills/`):
 
 | First-line marker | Skill(s) | Purpose |
@@ -163,12 +163,12 @@ skills (`skills/` and byte-identical `plugin/skills/`):
 
 The bundled zero-dependency stdio MCP `2024-11-05` server (`mcp/server.mjs`,
 registered automatically in Antigravity via `mcp_config.json`) exposes
-**33 tools** and **9 static resources** (plus 2 templates covering lectures and
-all 6 skills), coordinating with the sidecar through `local/.writer.lock` and
+**36 tools** and **9 static resources** (plus 2 templates covering lectures and
+all 7 skills), coordinating with the sidecar through `local/.writer.lock` and
 `local/.writer.endpoint` in either boot order (with `inbox/` retained as a
 fallback when MCP tools are unavailable):
 
-- **Learning loop & review (10):** `learning_studio_status`, `get_current_lecture`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
+- **Learning loop & review (13):** `learning_studio_status`, `get_current_lecture`, `get_next_step`, `submit_quiz_answer`, `update_progress`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
 - **Notes (3):** `list_notes`, `save_note`, `delete_note`.
 - **Paper reader (9):** `open_paper`, `list_papers`, `get_paper`, `update_paper`, `probe_paper`, `list_paper_code`, `read_paper_code`, `save_paper_code`, `request_paper_code_scaffold`.
 - **Settings & prompts (5):** `get_settings`, `update_settings`, `get_prompt_overrides` (read-only; `update_prompt_override` and `reset_prompt_override` are UI-only in **Settings → Prompts** and return `403 ui_only_operation` over MCP).
@@ -442,7 +442,7 @@ the card says that.
 plugin.json   README.md   install.sh   package_portable.sh
 assets/logo.svg
 rules/AGENTS.md                      routes all 8 LEARNING_STUDIO_*_V1 markers
-skills/                              6 portable skills (byte-identical to ../skills/)
+skills/                              7 portable skills (byte-identical to ../skills/)
 sidecars/learning_studio/
   sidecar.json   package.json   main.mjs
   lib/          gap engine, FSRS, probe, propositions, prompt overrides, notes,

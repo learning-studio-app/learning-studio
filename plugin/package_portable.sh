@@ -4,7 +4,7 @@
 #
 #   bash package_portable.sh [--out DIR] [--include-bundled-course]
 #       Writes learning-studio-portable-<version>.tar.gz: a lightweight,
-#       course-free plugin bundle (sidecar UI, 6 portable skills, MCP server,
+#       course-free plugin bundle (sidecar UI, 7 portable skills, MCP server,
 #       parent catalog snapshot, install.sh) that unpacks anywhere and installs
 #       with `bash learning-studio/install.sh`. Courses live in their own Git
 #       repositories and are mounted as submodules. Pass

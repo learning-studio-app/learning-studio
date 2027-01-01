@@ -34,10 +34,11 @@ learning-studio/                      # course-free portable tarball root (~670 
   catalog_repo/                       # tarball only; exportable parent catalog repo
   assets/logo.svg
   rules/AGENTS.md                     # always-on routing rule (all 8 LEARNING_STUDIO_*_V1 markers)
-  skills/                             # 6 portable Agent Skills (byte-identical to repo-root skills/)
+  skills/                             # 7 portable Agent Skills (byte-identical to repo-root skills/)
+    learning-companion/
     learning-tutor/   course-author/   course-evolve/
     book-to-course/   paper-reader/    study-notes/
-  mcp/server.mjs                      # zero-dep stdio MCP 2024-11-05 server (33 tools, 9 resources)
+  mcp/server.mjs                      # zero-dep stdio MCP 2024-11-05 server (36 tools, 9 resources)
   sidecars/learning_studio/
     sidecar.json
     package.json                      # "type": "module", engines.node >= 22.21, zero dependencies
@@ -372,9 +373,9 @@ All `POST` routes require `X-Sidecar-Token` (enforced by `SidecarApp` or `DevHos
 
 ### 5.4 Shared Stdio MCP Server & Protocol Markers (`core/mcp/server.mjs`)
 
-`core/mcp/server.mjs` implements stdio MCP `2024-11-05` with zero npm dependencies, exposing **33 tools**, **9 static resources**, and **2 resource templates** (covering all 6 portable skills):
+`core/mcp/server.mjs` implements stdio MCP `2024-11-05` with zero npm dependencies, exposing **36 tools**, **9 static resources**, and **2 resource templates** (covering all 7 portable skills):
 
-- **Learning loop & review (10):** `learning_studio_status`, `get_current_lecture`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
+- **Learning loop & review (13):** `learning_studio_status`, `get_current_lecture`, `get_next_step`, `submit_quiz_answer`, `update_progress`, `record_question`, `submit_remediation_proposal`, `get_due_reviews`, `start_diagnostic_probe`, `submit_probe_answer`, `list_propositions`, `upsert_proposition`, `launch_studio_ui`.
 - **Notes (3):** `list_notes`, `save_note`, `delete_note`.
 - **Paper reader (9):** `open_paper`, `list_papers`, `get_paper`, `update_paper`, `probe_paper`, `list_paper_code`, `read_paper_code`, `save_paper_code`, `request_paper_code_scaffold`.
 - **Settings & prompts (5):** `get_settings`, `update_settings`, `get_prompt_overrides` (read-only); `update_prompt_override` and `reset_prompt_override` are UI-only (`Settings → Prompts`) and rejected over MCP with `403 ui_only_operation`.

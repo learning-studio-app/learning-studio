@@ -149,6 +149,116 @@ function stripQuizSecrets(lecturePayload) {
   return { ...lecturePayload, base: { ...base, quizzes: cleanQuizzes } };
 }
 
+function quizSubmitPayload(args) {
+  return { ...args, attempt_id: args.attempt_id ?? randomUUID() };
+}
+
+// A step is required here: without one the route would clear the learner's place.
+function progressPayload(args) {
+  if (typeof args.segment_id !== 'string' || !args.segment_id) throw { code: 'unknown_segment', status: 400 };
+  return args;
+}
+
+const REVIEW_OPS = new Set(['insert_bridge_card', 'insert_pop_question', 'add_warmup_review', 'add_prereq_gate']);
+const checkView = (q, quizId, opId) => ({
+  quiz_id: quizId, ...(opId ? { op_id: opId } : {}), type: q.type || 'mcq', prompt: q.prompt,
+  ...(q.choices ? { choices: q.choices } : {}),
+});
+
+/** Unfinished review stops anchored at or before step `at`, with their unanswered checks only. */
+function pendingReviewStop(lecture, segments, at) {
+  const reached = (op) => {
+    if (at === null || op.anchor?.position === 'start') return true;
+    const i = segments.findIndex((s) => s.segment_id === op.anchor?.segment_id);
+    return i >= 0 && i <= at;
+  };
+  const ops = (lecture.overlay?.ops || []).filter((op) => op.status === 'active' && REVIEW_OPS.has(op.type) && reached(op));
+  const checksOf = (op) => {
+    if (op.type === 'insert_pop_question') return op.result ? [] : [checkView(op.payload, op.op_id, op.op_id)];
+    return (op.questions || []).filter((q) => !q.result).map((q) => checkView(q, q.quiz_id, op.op_id));
+  };
+  const group = (op) => op.origin?.gap_id || op.op_id;
+  const open = new Set(ops.filter((op) => checksOf(op).length).map(group));
+  const items = ops.filter((op) => open.has(group(op))).map((op) => ({
+    op_id: op.op_id, type: op.type, est_min: op.est_min,
+    ...pickDefined(op.payload, ['title', 'body_md']), checks: checksOf(op),
+  }));
+  if (!items.length) return null;
+  return { minutes: items.reduce((sum, i) => sum + (i.est_min || 0), 0), items };
+}
+
+/** A step plus the authored items it names, so one call is enough to teach it. Never carries answer keys. */
+function stepView(lecture, segment) {
+  const base = lecture.base;
+  const content = segment.content || {};
+  const out = { ...segment };
+  if (Array.isArray(content.quiz_ids)) {
+    out.quizzes = content.quiz_ids
+      .map((id) => (base.quizzes || []).find((q) => q.quiz_id === id))
+      .filter((q) => q && lecture.quiz_visibility?.[q.quiz_id] !== false)
+      .map((q) => ({ ...checkView(q, q.quiz_id), attempted: own(lecture.quiz_results, q.quiz_id) }));
+  }
+  const media = (base.media || []).find((m) => m.media_id === content.media_id);
+  if (media) {
+    const { transcript_md, bytes, ...rest } = media;
+    // `available` is about a local file, so a hosted video does not carry it.
+    out.media = { ...rest, ...(media.file ? { available: Boolean(lecture.media_available?.[media.media_id]) } : {}) };
+  }
+  const exercise = (base.exercises || []).find((e) => e.exercise_id === content.exercise_id);
+  if (exercise) {
+    out.exercise = pickDefined(exercise, [
+      'exercise_id', 'title', 'brief_md', 'done_when_md', 'est_min', 'starter_file', 'test_command', 'test_command_cwd',
+    ]);
+  }
+  return out;
+}
+
+/**
+ * get_next_step: a read-only composition of course(), lecture() and fsrsDue().
+ * `read` supplies the three calls, in process or through the writer's routes.
+ */
+async function nextStep(args, read) {
+  const course = await read.course();
+  if (course?.no_course_mounted) throw { code: 'no_course_mounted', status: 409 };
+  const due = await read.due({ limit: 0, ...pickDefined(args, ['series_id']) });
+  const roadmap = course.roadmap || [];
+  const current = course.learner_state?.current || {};
+  const lectureId = (typeof args.lecture_id === 'string' && args.lecture_id.trim()) ||
+    current.lecture_id ||
+    (roadmap.find((l) => l.progress?.status !== 'completed') || roadmap[0])?.lecture_id;
+  const lecture = stripQuizSecrets(await read.lecture({ lecture_id: lectureId }));
+  const segments = lecture.base?.segments || [];
+  const done = new Set(lecture.segments_done || []);
+  const visited = new Set(lecture.segments_visited || []);
+  // A step the learner saw and then moved beyond (an open lab, a skip) does not
+  // hold the lesson: it stays not done, and the recorded place wins.
+  const place = current.lecture_id === lectureId ? segments.findIndex((s) => s.segment_id === current.segment_id) : -1;
+  const open = (s, i) => !done.has(s.segment_id) && !(i < place && visited.has(s.segment_id));
+  const index = segments.findIndex(open);
+  const segment = index < 0 ? null : stepView(lecture, segments[index]);
+
+  // After a supplemental lesson the path returns to its anchor lecture (or the one after it).
+  const anchor = roadmap.findIndex((l) => l.lecture_id === (lecture.is_supplemental ? lecture.anchor_lecture_id : lectureId));
+  const next = anchor < 0 ? null : roadmap[anchor + (lecture.is_supplemental && lecture.position !== 'after' ? 0 : 1)];
+  const review = pendingReviewStop(lecture, segments, index < 0 ? null : index);
+  return {
+    series_id: lecture.series_id,
+    lecture_id: lectureId,
+    title: lecture.base?.title,
+    segment,
+    following_segment_id: index >= 0 ? (segments[index + 1]?.segment_id ?? null) : null,
+    position: { index: index < 0 ? null : index + 1, of: segments.length },
+    minutes_left: index < 0 ? 0 : segments.filter((s, i) => i >= index && open(s, i)).reduce((sum, s) => sum + (s.duration_min || 0), 0),
+    ...(review ? { pending_review_stop: review } : {}),
+    due_reviews: due.total_due,
+    unattempted_quiz_ids: (lecture.base?.quizzes || [])
+      .filter((q) => lecture.quiz_visibility?.[q.quiz_id] !== false && !own(lecture.quiz_results, q.quiz_id))
+      .map((q) => q.quiz_id),
+    ...(next ? { next_lecture: pickDefined(next, ['lecture_id', 'title', 'status', 'duration_min']) } : {}),
+    version: lecture.version,
+  };
+}
+
 function formatPromptView(view) {
   if (!isPlain(view)) return view;
   return {
@@ -206,6 +316,53 @@ const TOOLS = Object.freeze([
         lecture_id: { type: 'string', description: 'Optional base lecture ID (e.g. L01) or supplemental lesson ID (SUP-...). Defaults to the active lecture or L01.' },
         segment_id: { type: 'string', description: 'Optional segment ID to highlight as current_segment.' },
         include_full_content: { type: 'boolean', description: 'When true (default), return full lecture segments, exercises, and overlays; when false, return metadata, timeline, and the active segment only.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_next_step',
+    description: 'Return the next step of the lesson (the first step not done, with its checks, media or exercise), position, minutes left, any pending review stop, due review count and unanswered check IDs. Read-only; never includes answer keys.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lecture_id: { type: 'string', description: 'Base lecture ID (e.g. L01) or supplemental lesson ID (SUP-...). Defaults to the learner current lecture.' },
+        series_id: { type: 'string', description: 'Optional expected active series ID.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'submit_quiz_answer',
+    description: 'Record the learner\'s own answer to a lecture or review-stop check, then return whether it was correct, the key and explanation for that question, and mastery and review effects. Call only with an answer the learner gave.',
+    inputSchema: {
+      type: 'object',
+      required: ['lecture_id', 'quiz_id'],
+      properties: {
+        lecture_id: { type: 'string', description: 'Lecture ID the check belongs to.' },
+        quiz_id: { type: 'string', description: 'Quiz ID as returned by get_next_step, get_current_lecture or get_due_reviews.' },
+        answer_index: { type: 'integer', minimum: 0, description: 'Selected choice index for MCQ questions (A is 0). Supply this or answer.' },
+        answer: { type: 'number', description: 'Numeric answer for numeric questions.' },
+        confidence: { type: ['string', 'null'], enum: ['low', 'medium', 'high', null], description: 'How sure the learner said they were.' },
+        reasoning_md: { type: ['string', 'null'], maxLength: 600, description: 'Learner\'s reasoning, in their words.' },
+        op_id: { type: ['string', 'null'], description: 'Overlay op ID, for a review-stop check.' },
+        attempt_id: { type: 'string', description: 'Optional UUID for idempotent retries; generated if omitted.' },
+        series_id: { type: 'string', description: 'Optional expected active series ID.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_progress',
+    description: 'Record the learner\'s place at a step and, with done: true, mark that step done. Mark done only after the learner has confirmed the step.',
+    inputSchema: {
+      type: 'object',
+      required: ['lecture_id', 'segment_id'],
+      properties: {
+        lecture_id: { type: 'string', description: 'Lecture ID.' },
+        segment_id: { type: 'string', description: 'Step (segment) ID.' },
+        done: { type: 'boolean', description: 'true marks the step done, false undoes it; omit to record the place only.' },
+        series_id: { type: 'string', description: 'Optional expected active series ID.' },
       },
       additionalProperties: false,
     },
@@ -1129,6 +1286,14 @@ export class LearningStudioMcpServer {
         }
         return { ...lecture, lecture_id: lectureId, active_segment_id: activeSegment ? activeSegment.segment_id : null, current_segment: activeSegment };
       }
+      case 'get_next_step':
+        return nextStep(args, {
+          course: () => post('/api/course', {}),
+          lecture: (d) => post('/api/lecture', d),
+          due: (d) => post('/api/fsrs/due', d),
+        });
+      case 'submit_quiz_answer': return post('/api/quiz/submit', quizSubmitPayload(args));
+      case 'update_progress': return post('/api/progress/update', progressPayload(args));
       case 'record_question': {
         if (typeof args.question_text !== 'string' || !args.question_text.trim()) throw { code: 'invalid_question', status: 400 };
         const course = await post('/api/course', {});
@@ -1397,6 +1562,24 @@ export class LearningStudioMcpServer {
           active_segment_id: activeSegment ? activeSegment.segment_id : null,
           current_segment: activeSegment,
         };
+      }
+
+      case 'get_next_step': {
+        const s = requireStudio();
+        return nextStep(args, {
+          course: () => s.course(),
+          lecture: (d) => s.lecture(d),
+          due: (d) => s.fsrsDue(d),
+        });
+      }
+
+      case 'submit_quiz_answer': {
+        return requireStudio().quizSubmit(quizSubmitPayload(args));
+      }
+
+      case 'update_progress': {
+        const s = requireStudio();
+        return s.progressUpdate(progressPayload(args));
       }
 
       case 'record_question': {

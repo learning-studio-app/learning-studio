@@ -12,6 +12,7 @@
   "skills_dir": "../../plugin/skills",
   "skills": [
     "learning-tutor",
+    "learning-companion",
     "course-author",
     "course-evolve",
     "book-to-course",

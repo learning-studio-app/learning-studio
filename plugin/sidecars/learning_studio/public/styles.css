@@ -246,6 +246,15 @@ html, body { margin: 0; height: 100%; }
 .stage-body .card { max-width: none; }
 
 /* one row: where you were, a question about here, what is next */
+/* The teacher's voice: a line set off by an accent rule, above the step it introduces. */
+.teacher { border-left: 3px solid var(--primary); padding: 1px 0 1px 13px; margin-top: 0; margin-bottom: 14px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+#teacher-after { margin-top: 14px; margin-bottom: 0; }
+.teacher-tag { display: block; text-align: right; font-size: 11.5px; color: var(--soft); }
+.today { padding: 6px 0 16px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.today .teacher { font-size: 17px; }
+.today-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reply { display: flex; gap: 8px; margin-top: 16px; }
+.reply input { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--content); font-size: 14px; }
 .step-nav { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; align-items: stretch; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .step-nav .btn { min-height: 36px; padding: 6px 13px; font-size: 13px; }
 .nav-next { justify-self: end; max-width: 100%; min-width: 0; white-space: normal; text-align: left; line-height: 1.3; overflow-wrap: anywhere; align-self: center; }
@@ -283,6 +292,11 @@ html, body { margin: 0; height: 100%; }
 .prose code { font-family: var(--font-mono); font-size: 0.82em; background: var(--secondary); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
 .prose pre { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; background: var(--secondary); border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px 12px; max-width: 100%; overflow-x: auto; margin: 0 0 1em; white-space: pre; tab-size: 2; }
 .prose pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+.prose .md-table { max-width: 100%; overflow-x: auto; margin: 0 0 1em; }
+.prose table { border-collapse: collapse; font-size: 0.9em; line-height: 1.45; }
+.prose th, .prose td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; vertical-align: top; overflow-wrap: normal; }
+.prose th { background: var(--secondary); }
+.prose td code { white-space: nowrap; }
 .prose.compact { font-size: 14px; line-height: 1.55; }
 .prose.ui { font-family: var(--font-ui); font-size: 13.5px; line-height: 1.55; }
 .section { padding: 14px 0 6px; border-top: 1px solid var(--line); scroll-margin-top: 8px; }

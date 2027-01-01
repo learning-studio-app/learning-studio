@@ -2,10 +2,18 @@
 
 Zed extension implementing `zed_extension_api::Extension::context_server_command`
 to expose the zero-dependency, **course-free** Learning Studio MCP 2024-11-05
-server (`mcp/server.mjs` — **33 tools**, **9 resources**, plus 2 resource
-templates) to Zed's Agent Panel, alongside all **6 portable Agent Skills**
-under `skills/` (`learning-tutor`, `course-author`, `course-evolve`,
+server (`mcp/server.mjs` — **36 tools**, **9 resources**, plus 2 resource
+templates) to Zed's Agent Panel, alongside all **7 portable Agent Skills**
+under `skills/` (`learning-companion`, `learning-tutor`, `course-author`, `course-evolve`,
 `book-to-course`, `paper-reader`, `study-notes`).
+
+## Studying in chat
+
+Say "let's study", "continue" or "teach me L03" (or `/learn`): the agent follows
+`skills/learning-companion/SKILL.md` and runs the lesson in chat, one step at a
+time. `/learn <question>` records and answers the question, then offers to carry
+on. The browser UI is only needed for local video and lab files, or when you
+ask for it.
 
 ## Requirements
 
