@@ -196,6 +196,7 @@ export function classifyGitError(stderr, timedOut = false) {
     return new GitError('network_unavailable', 'network', 'connection_failed');
   }
   if (/repository .* not found|does not appear to be a git repository|returned error: 404/.test(t)) return new GitError('remote_not_found', 'remote');
+  if (/couldn't find remote ref refs\/heads\/main\b/.test(t)) return new GitError('remote_branch_missing', 'remote');
   if (/non-fast-forward|fetch first|rejected/.test(t)) return new GitError('diverged', 'conflict');
   return new GitError('git_failed', 'git');
 }
@@ -214,6 +215,10 @@ function gitEnv(extra = {}) {
 // Never run hooks, sign, page or auto-gc on behalf of the learner.
 const SAFE_CONFIG = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false',
   '-c', 'gc.auto=0', '-c', 'advice.detachedHead=false', '-c', 'core.pager=cat'];
+
+// The app keeps PDFs and pictures on another branch of the learner's repository
+// (`files`), up to gigabytes. Only `main` is ever fetched.
+const MAIN_REFSPEC = '+refs/heads/main:refs/remotes/origin/main';
 
 export function runGit(args, { cwd, timeout = 20_000, env = {} }) {
   try {
@@ -888,14 +893,23 @@ export class GitRepo {
     }
   }
 
+  /** So that a `git fetch` run by hand does not download the other branches either. */
+  #fetchMainOnly() {
+    if (this.remoteUrl()) this.#git(['config', '--local', '--replace-all', 'remote.origin.fetch', MAIN_REFSPEC]);
+  }
+
   /** Configures the learner repository's `origin`. Never contacts it. */
   setRemote(remoteUrl, { replace = false } = {}) {
     const url = validateRemoteUrl(remoteUrl);
     if (this.#modules().some((m) => m.url === url)) throw new ApiError(400, 'remote_is_course_url');
     const current = this.remoteUrl();
-    if (current === url) return false;
+    if (current === url) {
+      this.#fetchMainOnly();
+      return false;
+    }
     if (current && !replace) throw new ApiError(409, 'remote_exists', { remote: current });
-    this.#git(current ? ['remote', 'set-url', 'origin', url] : ['remote', 'add', 'origin', url]);
+    this.#git(current ? ['remote', 'set-url', 'origin', url] : ['remote', 'add', '-t', 'main', 'origin', url]);
+    this.#fetchMainOnly();
     // Fetch and push must point at the one confirmed destination.
     const push = (this.#try(['remote', 'get-url', '--push', 'origin']) || '').trim();
     if (push !== url) {
@@ -1196,10 +1210,19 @@ export class GitRepo {
 
   async #pull({ beforeMerge, afterMerge, allowed, validate, validateState = null, resolve }) {
     this.#requireClean();
-    await runGitAsync(['fetch', '--no-recurse-submodules', '--no-tags', 'origin'], { cwd: this.#repo });
+    // A remote set up before only `main` was fetched.
+    this.#fetchMainOnly();
+    const done = { pulled: 0, bothKept: [], setAside: [] };
+    try {
+      await runGitAsync(['fetch', '--no-recurse-submodules', '--no-tags', '--no-prune', '--no-prune-tags',
+        'origin', MAIN_REFSPEC], { cwd: this.#repo });
+    } catch (e) {
+      // Nothing to pull from a remote with no main yet.
+      if (e?.code === 'remote_branch_missing') return done;
+      throw e;
+    }
     // The learner may have changed progress while the fetch was in flight.
     this.#requireClean();
-    const done = { pulled: 0, bothKept: [], setAside: [] };
     const target = this.#try(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'])?.trim();
     if (!target) return done;
     const ours = this.#git(['rev-parse', 'HEAD']).trim();

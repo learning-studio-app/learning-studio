@@ -8899,6 +8899,10 @@
     if (!slot) return;
     const paper = P.paper;
     if (!paper) { clear(slot); return; }
+    if (paper.kind === 'image') {
+      add(clear(slot), h('div', { class: 'notice', style: 'margin:8px' }, 'A picture added in the app. Open it there to see it.'));
+      return;
+    }
     const makeUploadBtn = (id, label, cls = 'btn btn-small file-btn') => {
       const inp = h('input', {
         type: 'file', id, accept: 'application/pdf,.pdf', 'aria-label': label,
