@@ -4,8 +4,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -273,4 +273,50 @@ test('the course records merge as in the app', () => {
   assert.ok(expected.size >= 5);
   for (const [path, bytes] of expected) assert.deepEqual(values(path, merged.tree.get(path)), values(path, bytes), path);
   assert.deepEqual(merged.setAside, []);
+});
+
+test('only main is fetched and pushed: the app\'s files branch stays where it is', { skip }, async () => {
+  const { a, b, remote } = await pair();
+  // The app's second branch, with a file no commit of main has.
+  const app = join(tempDir('ls-files-'), 'app');
+  git(tmpdir(), 'clone', '-q', remote, app);
+  git(app, 'checkout', '-q', '--orphan', 'files');
+  git(app, 'rm', '-qrf', '.');
+  writeFileSync(join(app, 'big.bin'), randomBytes(200_000));
+  git(app, 'add', 'big.bin');
+  git(app, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qm', 'files');
+  git(app, 'push', '-q', 'origin', 'files');
+  const blob = git(app, 'rev-parse', 'files:big.bin');
+  const tip = git(app, 'rev-parse', 'files');
+  const has = (repo) => spawnSync('git', ['cat-file', '-e', blob], { cwd: repo }).status === 0;
+  // As a repository set up before, which fetched every branch and prunes.
+  git(a.repo, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  git(a.repo, 'config', 'fetch.prune', 'true');
+  git(a.repo, 'update-ref', 'refs/remotes/origin/kept', 'HEAD');
+  answer(b, 0);
+  await sync(b);
+  answer(a, 1);
+  await sync(a);
+  assert.equal(has(a.repo), false);
+  assert.equal(git(a.repo, 'config', '--get-all', 'remote.origin.fetch'), '+refs/heads/main:refs/remotes/origin/main');
+  assert.ok(git(a.repo, 'rev-parse', 'refs/remotes/origin/kept'), 'nothing is pruned');
+  git(a.repo, 'fetch', '-q', 'origin');
+  assert.equal(has(a.repo), false, 'nor by a fetch run by hand');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/files'), tip);
+  assert.deepEqual(git(remote, 'for-each-ref', '--format=%(refname)').split('\n'), ['refs/heads/files', 'refs/heads/main']);
+});
+
+test('a remote with a files branch and no main yet is filled without fetching the files', { skip }, async () => {
+  const remote = join(tempDir('ls-files-only-'), 'private.git');
+  git(tmpdir(), 'init', '-q', '--bare', '-b', 'files', remote);
+  const app = join(tempDir('ls-files-'), 'app');
+  git(tmpdir(), 'clone', '-q', remote, app);
+  writeFileSync(join(app, 'f'), 'x');
+  git(app, 'add', 'f');
+  git(app, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qm', 'files');
+  git(app, 'push', '-q', 'origin', 'HEAD:files');
+  const a = boot();
+  git(a.repo, 'remote', 'add', 'origin', remote);
+  assert.equal((await sync(a)).pushed, true);
+  assert.equal(git(a.repo, 'for-each-ref', '--format=%(refname)', 'refs/remotes'), 'refs/remotes/origin/main');
 });

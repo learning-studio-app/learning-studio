@@ -121,6 +121,10 @@ const DEFAULT_FOCUS_QUESTIONS = Object.freeze({
 });
 
 const own = (o, k) => o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+/** A picture added in the app: its record is a paper's, and it has no PDF. */
+const isImage = (paper) => paper?.kind === 'image';
+/** The app names a record's file by `sha256` and `bytes`: kept true where the record has them. */
+const fileFields = (paper, digest, bytes) => (own(paper, 'sha256') ? { sha256: digest, bytes } : {});
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const field = (d, k) => (own(d, k) ? d[k] : undefined);
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -904,6 +908,7 @@ function validateRelatedPapers(raw) {
 function validateProgress(raw, base) {
   strictKeys(raw, PROGRESS_KEYS, 'invalid_reading_progress');
   const next = {
+    ...base,
     status: base.status,
     current_page: base.current_page,
     total_pages: base.total_pages,
@@ -1826,7 +1831,7 @@ export class PaperReaderStore {
       (fetchPdfExplicit !== true && (fetchStatus.reason === 'timeout' || fetchStatus.reason === 'network_unavailable'));
     const hasArxivInput = Boolean(arxiv && rawArxivInput !== undefined && rawArxivInput !== null && rawArxivInput !== '');
     const shouldFetchPdf = Boolean(
-      targetPdfUrl && !existingPdfLocal && fetchRemote && !skipAutoPdf &&
+      targetPdfUrl && !existingPdfLocal && !isImage(existing) && fetchRemote && !skipAutoPdf &&
       (fetchPdfExplicit === true || (fetchPdfExplicit === null && (shouldFetchArxiv || hasExplicitPdfUrl || hasArxivInput || Boolean(derivedPdfUrl)))),
     );
 
@@ -1872,7 +1877,7 @@ export class PaperReaderStore {
     }
     const latestPdfLocal = latest ? this.#hasLocalPdf(paperId) : false;
 
-    const willWritePdf = Boolean(fetchedPdfBuf && !latestPdfLocal);
+    const willWritePdf = Boolean(fetchedPdfBuf && !latestPdfLocal && !isImage(latest));
     let pdfLocal = latestPdfLocal;
     let pdfBytesCount = latest ? (latest.pdf_bytes || 0) : 0;
     let pdfSha256 = latest ? (latest.pdf_sha256 || null) : null;
@@ -1949,6 +1954,7 @@ export class PaperReaderStore {
       pdf_local: pdfLocal,
       pdf_bytes: pdfLocal ? pdfBytesCount : 0,
       pdf_sha256: pdfLocal ? pdfSha256 : null,
+      ...(willWritePdf ? fileFields(base, pdfSha256, pdfBytesCount) : {}),
       sections: sections ?? base.sections,
       related_papers: relatedPapers ?? base.related_papers,
       concept_ids: mergeUnique(base.concept_ids, conceptIds),
@@ -2042,11 +2048,13 @@ export class PaperReaderStore {
         updated_at: iso,
       };
     }
+    if (isImage(paper)) throw new ApiError(409, 'paper_is_image');
     const updated = {
       ...paper,
       pdf_local: true,
       pdf_bytes: buf.length,
       pdf_sha256: digest,
+      ...fileFields(paper, digest, buf.length),
       updated_at: iso,
     };
     // Preflight serialized paper.json size BEFORE writing PDF bytes to disk.
@@ -2449,6 +2457,7 @@ export class PaperReaderStore {
           pdf_local: false,
           pdf_bytes: 0,
           pdf_sha256: null,
+          ...fileFields(paper, null, 0),
           updated_at: new Date(this.#now()).toISOString(),
         };
         this.#writePaper(updated, 'paper pdf deleted');
